@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Coral back glass house -->
+    <path
+        android:fillColor="#55FB7185"
+        android:strokeColor="#FB7185"
+        android:strokeWidth="1.5"
+        android:pathData="M59,28 L79,44 L79,72 L39,72 L39,44 Z" />
+    <!-- Indigo mid glass house -->
+    <path
+        android:fillColor="#556366F1"
+        android:strokeColor="#818CF8"
+        android:strokeWidth="1.5"
+        android:pathData="M54,32 L74,48 L74,76 L34,76 L34,48 Z" />
+    <!-- Cyan front glass portal -->
+    <path
+        android:fillColor="#4422D3EE"
+        android:strokeColor="#22D3EE"
+        android:strokeWidth="1.8"
+        android:pathData="M49,36 L69,52 L69,80 L29,80 L29,52 Z" />
+    <!-- Luminous doorway -->
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M44,80 L44,61 A5,5 0 0,1 54,61 L54,80 Z" />
+</vector>
