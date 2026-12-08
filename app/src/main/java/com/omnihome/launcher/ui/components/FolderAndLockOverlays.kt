@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -42,34 +43,70 @@ import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.AppMenuRequest
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
+import com.omnihome.launcher.data.model.NovaFolderSort
+import com.omnihome.launcher.data.model.NovaFolderWindow
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import kotlinx.coroutines.delay
 
-/** An opened folder: its name on top (tap to rename) and the apps in a rounded card. */
+/**
+ * An opened folder: its name on top (tap to rename) and the apps in a rounded card.
+ * In the Nova style it also opens drawer folders and follows Nova's folder settings:
+ * background, window style, columns, sorting, night mode and "Edit apps".
+ */
 @Composable
 fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, AppEntry>, iosStyle: Boolean) {
     val folderId by vm.openFolderId.collectAsState()
-    val folder = settings.folders.firstOrNull { it.id == folderId }
+    val novaMode = settings.homeMode == HomeMode.GRID && !iosStyle
+    val nova = settings.novaConfig
+    val drawerFolder = if (novaMode) nova.drawerFolders.firstOrNull { it.id == folderId } else null
+    val folder = drawerFolder ?: settings.folders.firstOrNull { it.id == folderId }
     if (folder == null) {
         if (folderId != null) LaunchedEffect(folderId) { vm.setOpenFolder(null) }
         return
     }
     val tokens = LocalOmniTokens.current
     val focusManager = LocalFocusManager.current
-    val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
+    val sort = if (novaMode) nova.folderSort else NovaFolderSort.MANUAL
+    val apps = remember(folder.appKeys, appMap, sort) {
+        val list = folder.appKeys.mapNotNull { appMap[it] }
+        when (sort) {
+            NovaFolderSort.MANUAL -> list
+            NovaFolderSort.NAME -> list.sortedBy { it.displayName.lowercase() }
+            NovaFolderSort.MOST_USED -> list.sortedByDescending { it.usageScore }
+        }
+    }
     var name by remember(folder.id) { mutableStateOf(folder.name) }
     var shown by remember(folder.id) { mutableStateOf(false) }
+    var editingApps by remember(folder.id) { mutableStateOf(false) }
     LaunchedEffect(folder.id) { shown = true }
     val scale by animateFloatAsState(if (shown) 1f else 0.7f, spring(dampingRatio = 0.75f, stiffness = 420f), label = "folderScale")
     val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "folderAlpha")
-    val columns = if (iosStyle || apps.size <= 9) 3 else 4
+    val columns = when {
+        novaMode && nova.folderColumns in 3..5 -> nova.folderColumns
+        iosStyle || apps.size <= 9 -> 3
+        else -> 4
+    }
+    val palette = if (novaMode) novaPalette(nova, nova.nightFolders) else NovaDarkPalette
+    val cardColor = when {
+        iosStyle -> Color(0x66FFFFFF)
+        !novaMode -> tokens.glassSurface.copy(alpha = 0.92f)
+        nova.folderBgColor != 0L -> Color(nova.folderBgColor).copy(alpha = nova.folderBgAlpha.coerceIn(0.2f, 1f))
+        palette.dark -> tokens.glassSurface.copy(alpha = nova.folderBgAlpha.coerceIn(0.2f, 1f))
+        else -> palette.background.copy(alpha = nova.folderBgAlpha.coerceIn(0.2f, 1f))
+    }
+    val immersive = novaMode && nova.folderWindow == NovaFolderWindow.IMMERSIVE
+    val lightCard = novaMode && cardColor.luminance() > 0.55f
+    val labelColor = if (lightCard) Color(0xFF111827) else Color.White
+    val titleColor = if (immersive && lightCard) Color(0xFF111827) else Color.White
+    val cardShape = RoundedCornerShape(if (iosStyle) 38.dp else 28.dp)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x8C000000))
+            .background(if (immersive) cardColor else Color(0x8C000000))
             .pointerInput(Unit) {
                 detectTapGestures {
                     focusManager.clearFocus()
@@ -81,7 +118,7 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .padding(horizontal = if (iosStyle) 30.dp else 24.dp)
+                .padding(horizontal = if (iosStyle) 30.dp else if (immersive) 10.dp else 24.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -92,17 +129,17 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
                 value = name,
                 onValueChange = {
                     name = it.take(30)
-                    vm.renameFolder(folder.id, name)
+                    if (novaMode) vm.novaRenameFolder(folder.id, name) else vm.renameFolder(folder.id, name)
                 },
                 singleLine = true,
                 textStyle = TextStyle(
-                    color = Color.White,
+                    color = titleColor,
                     fontSize = if (iosStyle) 30.sp else 22.sp,
                     fontWeight = if (iosStyle) FontWeight.Normal else FontWeight.SemiBold,
                     textAlign = if (iosStyle) TextAlign.Start else TextAlign.Center,
-                    shadow = LabelShadow
+                    shadow = if (titleColor == Color.White) LabelShadow else null
                 ),
-                cursorBrush = SolidColor(Color.White),
+                cursorBrush = SolidColor(titleColor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 modifier = Modifier
@@ -112,16 +149,20 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(if (iosStyle) 38.dp else 28.dp))
-                    .background(if (iosStyle) Color(0x66FFFFFF) else tokens.glassSurface.copy(alpha = 0.92f))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(if (iosStyle) 38.dp else 28.dp))
+                    .then(
+                        if (immersive) Modifier
+                        else Modifier
+                            .clip(cardShape)
+                            .background(cardColor)
+                            .border(1.dp, Color(0x33FFFFFF), cardShape)
+                    )
                     .pointerInput(Unit) { detectTapGestures { } }
                     .padding(horizontal = 12.dp, vertical = 20.dp)
             ) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.heightIn(max = 440.dp)
+                    modifier = Modifier.heightIn(max = if (immersive) 560.dp else 440.dp)
                 ) {
                     items(apps, key = { it.key }) { app ->
                         AppIconButton(
@@ -130,18 +171,55 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
                             iconSize = 58.dp,
                             showLabel = true,
                             onClick = { vm.launchApp(app) },
-                            onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it, folderId = folder.id)) }
+                            onLongClick = {
+                                // a drawer folder is not on the desktop, so it gets the plain app menu
+                                vm.showAppMenu(AppMenuRequest(app.key, it, folderId = if (drawerFolder == null) folder.id else null))
+                            },
+                            labelColor = labelColor
                         )
                     }
                 }
             }
-            Text(
-                "Hold an app to move it out",
-                color = Color(0xB3FFFFFF),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 12.dp)
-            )
+            if (novaMode) {
+                Text(
+                    "Edit apps",
+                    color = titleColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .clip(CircleShape)
+                        .background(if (titleColor == Color.White) Color(0x33FFFFFF) else Color(0x1A000000))
+                        .clickable { editingApps = true }
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                )
+            }
+            if (drawerFolder == null) {
+                Text(
+                    "Hold an app to move it out",
+                    color = titleColor.copy(alpha = 0.7f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
         }
+    }
+
+    if (editingApps) {
+        val choices = remember(appMap, folder.appKeys) {
+            appMap.values.filter { !it.isHidden || it.key in folder.appKeys }.sortedBy { it.displayName.lowercase() }
+        }
+        MultiAppPickerDialog(
+            title = "Apps in this folder",
+            apps = choices,
+            initial = folder.appKeys,
+            settings = settings,
+            onDismiss = { editingApps = false },
+            onDone = { _, keys ->
+                editingApps = false
+                vm.novaSetFolderApps(folder.id, keys)
+            }
+        )
     }
 }
 

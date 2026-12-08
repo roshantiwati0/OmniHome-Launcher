@@ -380,7 +380,8 @@ private fun IslandLayer(vm: MainViewModel, modifier: Modifier = Modifier) {
         latestNotification = notifications.firstOrNull(),
         onOpenControlCenter = { vm.setControlCenterOpen(true) },
         onOpenApp = { vm.launchPackage(it) },
-        modifier = modifier
+        modifier = modifier,
+        options = vm.settings.collectAsState().value.iosOptions
     )
 }
 
@@ -474,7 +475,9 @@ private fun LauncherRoot(
                     onOpenControlCenter = { vm.setControlCenterOpen(true) },
                     onOpenSearch = { vm.setSearchOpen(true) },
                     onOpenStudio = { vm.setStudioOpen(true) },
-                    onSwitchMode = { vm.cycleHomeMode() }
+                    onSwitchMode = { vm.cycleHomeMode() },
+                    vm = vm,
+                    settings = settings
                 )
             }
 

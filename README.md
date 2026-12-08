@@ -23,7 +23,9 @@ Each style keeps its own home screen. Switch from **Settings > Style**, from a l
 - **Privacy**: hide apps behind a PIN, lock single apps with PIN or fingerprint.
 - **Backup**: save everything to one file and restore it.
 
-OmniHome goes online for two things only: the weather (Open-Meteo) and its own updates from this project's release page. Neither sends anything about you or your phone.
+OmniHome goes online only for the weather (Open-Meteo), its own updates from this project's release page, and news feeds you add yourself on the Smart Launcher news page. None of these sends anything about you or your phone.
+
+What each style does compared with the launcher it follows, and what is still missing, is listed in `docs/features/`.
 
 ## Updates
 

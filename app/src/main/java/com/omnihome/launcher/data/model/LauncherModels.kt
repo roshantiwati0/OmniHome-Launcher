@@ -199,7 +199,15 @@ enum class ReadyWidgetKind(val title: String, val category: String) {
     SYSTEM_MONITOR("RAM & storage", "System"),
     NOTES_TODO("To-do", "Productivity"),
     NOTE("Note", "Productivity"),
-    QUOTE("Quote", "Text")
+    QUOTE("Quote", "Text"),
+    SUN_TIMES("Sunrise & sunset", "Astronomy"),
+    MOON_PHASE("Moon phase", "Astronomy"),
+    WEATHER_DETAILS("Weather details", "Weather"),
+    AGENDA("Agenda", "Calendar"),
+    TIME_PROGRESS("Day & year progress", "Calendar"),
+    ACTIVITY_RINGS("Activity rings", "Health"),
+    CUSTOM_TEXT("Custom text", "Text"),
+    BLANK("Blank space", "Layout")
 }
 
 @Serializable
@@ -218,7 +226,13 @@ enum class WidgetFont(val title: String) {
     SERIF("Serif"),
     MONO("Mono"),
     CONDENSED("Condensed"),
-    CURSIVE("Script")
+    CURSIVE("Script"),
+    LIGHT("Light"),
+    THIN("Thin"),
+    BLACK("Heavy"),
+    CASUAL("Casual"),
+    SMALL_CAPS("Small caps"),
+    SERIF_MONO("Typewriter")
 }
 
 @Serializable
@@ -230,7 +244,32 @@ data class WidgetStyle(
     val accentColor: Long = 0xFF22D3EE,
     val font: WidgetFont = WidgetFont.DEFAULT,
     val opacity: Float = 1f,
-    val backgroundPhotoUri: String? = null
+    val backgroundPhotoUri: String? = null,
+    val cornerRadiusDp: Float = 22f,
+    val borderWidthDp: Float = 0f,
+    val borderColor: Long = 0xFFFFFFFF,
+    /** Direction of the gradient in degrees, 0 = left to right, 90 = top to bottom. */
+    val gradientAngle: Int = 45,
+    /** How much a background photo is darkened so text stays readable. */
+    val photoDim: Float = 0.28f,
+    val photoBlurDp: Float = 0f,
+    /** Colour wash laid over the background. 0 strength means off. */
+    val tintColor: Long = 0xFF0A84FF,
+    val tintStrength: Float = 0f,
+    val textScale: Float = 1f
+)
+
+/** A second design that replaces a built-in widget between two times of the day. */
+@Serializable
+data class TimedWidgetRule(
+    val id: String,
+    /** Minutes after midnight. When end is before start the rule runs over midnight. */
+    val startMinute: Int = 22 * 60,
+    val endMinute: Int = 7 * 60,
+    /** 1 = Monday … 7 = Sunday. Empty means every day. */
+    val days: List<Int> = emptyList(),
+    val enabled: Boolean = true,
+    val widget: WidgetInstance
 )
 
 @Serializable
@@ -244,7 +283,14 @@ data class WidgetInstance(
     val text: String = "",
     val title: String = "",
     val targetEpochDay: Long = 0L,
-    val timeZoneIds: List<String> = emptyList()
+    val timeZoneIds: List<String> = emptyList(),
+    /** Which of the kind's designs to draw, for example the analog clock face. */
+    val variant: Int = 0,
+    /** Small per-widget choices such as "seconds", "unit" or "goal". */
+    val options: Map<String, String> = emptyMap(),
+    val tapAction: GestureAction = GestureAction.NONE,
+    val tapPackage: String? = null,
+    val timedRules: List<TimedWidgetRule> = emptyList()
 )
 
 @Serializable
@@ -252,7 +298,8 @@ enum class WidgyBackgroundStyle(val title: String) {
     GLASS("Frosted Glass"),
     TRANSPARENT_CROP("Transparent"),
     SOLID("Solid"),
-    GRADIENT("Gradient")
+    GRADIENT("Gradient"),
+    PHOTO("Photo")
 }
 
 @Serializable
@@ -263,7 +310,91 @@ enum class WidgyLayerType(val title: String) {
     BAR_PROGRESS("Bar"),
     ANALOG_CLOCK("Clock"),
     BAR_CHART("Chart"),
-    PHOTO("Photo")
+    PHOTO("Photo"),
+    ICON("Icon"),
+    ARC_PROGRESS("Arc"),
+    TAP_AREA("Tap area")
+}
+
+@Serializable
+enum class WidgyShape(val title: String) {
+    RECTANGLE("Rectangle"),
+    ELLIPSE("Ellipse"),
+    LINE("Line"),
+    TRIANGLE("Triangle"),
+    POLYGON("Polygon"),
+    STAR("Star")
+}
+
+@Serializable
+enum class WidgyTextAlign(val title: String) {
+    LEFT("Left"),
+    CENTER("Centre"),
+    RIGHT("Right")
+}
+
+@Serializable
+enum class WidgyTextCase(val title: String) {
+    AS_TYPED("As typed"),
+    UPPER("UPPER"),
+    LOWER("lower")
+}
+
+@Serializable
+enum class WidgyChartSource(val title: String) {
+    HOURLY_TEMP("Next hours"),
+    DAILY_MAX("Daily high"),
+    DAILY_MIN("Daily low")
+}
+
+@Serializable
+enum class WidgyChartStyle(val title: String) {
+    BARS("Bars"),
+    LINE("Line"),
+    AREA("Filled line")
+}
+
+@Serializable
+enum class WidgyPhotoSource(val title: String) {
+    FILE("My photo"),
+    ALBUM_ART("Album art")
+}
+
+@Serializable
+enum class WidgyTapExtra(val title: String) {
+    NONE("Launcher action"),
+    LINK("Open a link"),
+    MEDIA_PLAY_PAUSE("Play / pause"),
+    MEDIA_NEXT("Next song"),
+    MEDIA_PREVIOUS("Previous song")
+}
+
+@Serializable
+enum class WidgyCondition(val title: String) {
+    ALWAYS("Always"),
+    CHARGING("Charging"),
+    NOT_CHARGING("Not charging"),
+    BATTERY_LOW("Battery 20% or less"),
+    MUSIC_PLAYING("Music playing"),
+    MUSIC_STOPPED("Music not playing"),
+    DAYTIME("Day (6am-6pm)"),
+    NIGHT("Night"),
+    WIFI_ON("Wi-Fi on"),
+    WIFI_OFF("Wi-Fi off"),
+    HAS_EVENT("Has a next event"),
+    WEATHER_READY("Weather loaded")
+}
+
+@Serializable
+enum class WidgyBlend(val title: String) {
+    NORMAL("Normal"),
+    MULTIPLY("Multiply"),
+    SCREEN("Screen"),
+    OVERLAY("Overlay"),
+    ADD("Add"),
+    DARKEN("Darken"),
+    LIGHTEN("Lighten"),
+    DIFFERENCE("Difference")
 }
 
 @Serializable
@@ -288,7 +419,47 @@ data class WidgyLayer(
     val photoUri: String? = null,
     val progressDataTag: String = "{battery}",
     val tapAction: GestureAction = GestureAction.NONE,
-    val tapPackage: String? = null
+    val tapPackage: String? = null,
+    // added for the full studio; every field has a default so older saved designs still load
+    val locked: Boolean = false,
+    val groupId: String? = null,
+    val shape: WidgyShape = WidgyShape.RECTANGLE,
+    val shapeSides: Int = 5,
+    val starInset: Float = 0.45f,
+    val gradientEndHex: Long? = null,
+    val gradientAngle: Float = 0f,
+    val strokeWidthDp: Float = 0f,
+    val strokeHex: Long = 0xFFFFFFFF,
+    val shadowRadiusDp: Float = 0f,
+    val shadowHex: Long = 0x99000000,
+    val shadowDxDp: Float = 0f,
+    val shadowDyDp: Float = 2f,
+    val fontWeight: Int = 0,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val letterSpacingSp: Float = 0f,
+    val lineSpacing: Float = 1.2f,
+    val textAlign: WidgyTextAlign = WidgyTextAlign.CENTER,
+    val textCase: WidgyTextCase = WidgyTextCase.AS_TYPED,
+    val maxLines: Int = 1,
+    val iconName: String = "star",
+    val trackHex: Long = 0x30FFFFFF,
+    val thickness: Float = 0.12f,
+    val arcStart: Float = 135f,
+    val arcSweep: Float = 270f,
+    val roundCaps: Boolean = true,
+    val showValue: Boolean = true,
+    val chartSource: WidgyChartSource = WidgyChartSource.HOURLY_TEMP,
+    val chartStyle: WidgyChartStyle = WidgyChartStyle.BARS,
+    val clockSeconds: Boolean = false,
+    val clockTicks: Boolean = false,
+    val clockFace: Boolean = true,
+    val photoSource: WidgyPhotoSource = WidgyPhotoSource.FILE,
+    val photoFit: Boolean = false,
+    val tapExtra: WidgyTapExtra = WidgyTapExtra.NONE,
+    val tapUrl: String = "",
+    val visibleWhen: WidgyCondition = WidgyCondition.ALWAYS,
+    val blend: WidgyBlend = WidgyBlend.NORMAL
 )
 
 @Serializable
@@ -305,14 +476,24 @@ data class WidgyWidgetConfig(
     val bgGradientEndHex: Long = 0xFF312E81,
     val tapAction: GestureAction = GestureAction.NONE,
     val tapPackage: String? = null,
-    val layers: List<WidgyLayer> = emptyList()
+    val layers: List<WidgyLayer> = emptyList(),
+    // added for the full studio; defaults keep older saved designs loading
+    val bgPhotoUri: String? = null,
+    val bgPhotoDim: Float = 0f,
+    val bgGradientAngle: Float = 45f,
+    val bgStrokeWidthDp: Float = 0f,
+    val bgStrokeHex: Long = 0x55FFFFFF,
+    /** Optional second look used while the phone is in dark mode: only its background and layers are read. */
+    val darkVariant: WidgyWidgetConfig? = null
 )
 
 @Serializable
 data class TodoItem(
     val id: String,
     val text: String,
-    val done: Boolean = false
+    val done: Boolean = false,
+    /** Day the task is due, as an epoch day. 0 means no date. */
+    val dueEpochDay: Long = 0L
 )
 
 @Serializable
@@ -393,19 +574,28 @@ data class LauncherSettings(
     val folders: List<HomeFolder> = emptyList(),
     val widgets: List<WidgetInstance> = emptyList(),
     val nova: DesktopLayout = DesktopLayout(columns = 5, rows = 6, dockColumns = 5),
+    /** Nova style only: scroll effect, dock pages, drawer, folders, gestures. See NovaModels.kt. */
+    val novaConfig: NovaConfig = NovaConfig(),
     val ios: DesktopLayout = DesktopLayout(columns = 4, rows = 6, dockColumns = 4),
     val smartHomeKeys: List<String> = emptyList(),
     val smartWidgetIds: List<String> = emptyList(),
     val smartSeeded: Boolean = false,
     val smartCategoryBarBottom: Boolean = true,
+    /** Smart style only: home layout, categories, pages, popup widgets. See ui/home/smart/SmartModels.kt. */
+    val smart: com.omnihome.launcher.ui.home.smart.SmartConfig = com.omnihome.launcher.ui.home.smart.SmartConfig(),
     val niagaraFavorites: List<String> = emptyList(),
     val niagaraWidgetIds: List<String> = emptyList(),
     val niagaraSeeded: Boolean = false,
+    /** Wave style only: alignment, font, header rows, pop-ups. See WaveModels.kt. */
+    val wave: WaveConfig = WaveConfig(),
     val iosTodayWidgetIds: List<String> = emptyList(),
     val iosRemovedFromHome: List<String> = emptyList(),
+    val iosOptions: IosOptions = IosOptions(),
     val customWidgyConfigs: List<WidgyWidgetConfig> = defaultWidgyTemplates(),
     val drawerTabs: List<DrawerTab> = defaultDrawerTabs(),
     val todoItems: List<TodoItem> = emptyList(),
+    /** Widget looks the user saved in the widget editor. */
+    val savedWidgetStyles: List<WidgetStyle> = emptyList(),
     val noteText: String = "",
     val recentSearches: List<String> = emptyList(),
     /** Look for a newer OmniHome by itself and fetch it on Wi-Fi. */

@@ -223,25 +223,15 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                                 vm.updateSettings { it.copy(wallpaperScroll = on) }
                             }
                         }
+                        // all Nova settings live in NovaSettings.kt
+                        if (mode == HomeMode.GRID) NovaSettingsSection(vm, settings)
                     }
                     if (mode == HomeMode.SMART) {
-                        SectionCard("Smart Launcher") {
-                            SwitchRow(
-                                "Category bar at the bottom", settings.smartCategoryBarBottom,
-                                "Off puts it on the left side"
-                            ) { on -> vm.updateSettings { it.copy(smartCategoryBarBottom = on) } }
-                        }
+                        SmartSettingsSection(vm, settings)
                     }
                     if (mode == HomeMode.WAVE) {
-                        SectionCard("Niagara") {
-                            SwitchRow("App icons in the list", settings.waveShowIcons) { on ->
-                                vm.updateSettings { it.copy(waveShowIcons = on) }
-                            }
-                            SwitchRow(
-                                "Dots instead of icons", settings.minimalDotsInWaveMode,
-                                "Shows a small dot when icons are off"
-                            ) { on -> vm.updateSettings { it.copy(minimalDotsInWaveMode = on) } }
-                        }
+                        // all Wave settings live in WaveSettings.kt
+                        WaveSettingsSection(vm, settings)
                     }
                     SectionCard("Icons") {
                         var size by remember(settings.iconSizePercent) { mutableFloatStateOf(settings.iconSizePercent.toFloat()) }
@@ -411,6 +401,7 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                             else vm.setSystemWideOverlay(on)
                         }
                     }
+                    IosSettingsSection(vm, settings)
                     SectionCard("Screen") {
                         SwitchRow("Hide status and navigation bars", settings.ultraImmersiveMode, "Swipe from the edge to see them") { on ->
                             vm.updateSettings { it.copy(ultraImmersiveMode = on) }
@@ -447,7 +438,7 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                         ClickRow("Clear recent searches", value = "${settings.recentSearches.size}") { vm.clearRecentSearches() }
                     }
                     Text(
-                        "OmniHome has no account, no ads and no tracking. The only thing it loads from the internet is the weather.",
+                        "OmniHome has no account, no ads and no tracking. It goes online only for the weather, its own updates, and news feeds you add yourself.",
                         color = Color(0xFF94A3B8), fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 6.dp)
                     )
                 }
@@ -483,6 +474,8 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
             Spacer(Modifier.height(30.dp))
         }
     }
+    // Nova sub pages draw on top of Settings; Back goes up one level
+    NovaSettingsHost(vm, settings)
 
     if (changingPin) {
         ChangePinDialog(

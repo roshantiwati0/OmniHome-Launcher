@@ -1,6 +1,7 @@
 package com.omnihome.launcher.ui.home
 
 import android.app.WallpaperManager
+import android.graphics.Typeface
 import android.os.SystemClock
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -35,17 +36,25 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -54,19 +63,28 @@ import com.omnihome.launcher.AppMenuRequest
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.*
 import com.omnihome.launcher.ui.components.AnchoredPopup
+import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.AppIconTile
+import com.omnihome.launcher.ui.components.AppPickerDialog
+import com.omnihome.launcher.ui.components.FolderIconImage
 import com.omnihome.launcher.ui.components.FolderIconTile
+import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.MenuDivider
 import com.omnihome.launcher.ui.components.MenuHeader
 import com.omnihome.launcher.ui.components.MenuRow
+import com.omnihome.launcher.ui.components.NotificationCard
+import com.omnihome.launcher.ui.components.ShortcutRow
 import com.omnihome.launcher.ui.components.centroidOf
+import com.omnihome.launcher.ui.components.novaUpdate
 import com.omnihome.launcher.ui.components.spanOf
+import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import com.omnihome.launcher.ui.theme.omniGlassCard
 import com.omnihome.launcher.ui.widgets.WidgetView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -98,6 +116,12 @@ class DesktopUiState {
     var itemMenu by mutableStateOf<ItemMenu?>(null)
     var resizeId by mutableStateOf<String?>(null)
     var removeAsk by mutableStateOf<GridItem?>(null)
+
+    /** Which page of a multi-page dock is showing (Nova). */
+    var dockPage by mutableStateOf(0)
+
+    /** App key whose "swipe down opens" app is being chosen (Nova). */
+    var swipeDownFor by mutableStateOf<String?>(null)
 }
 
 /** Where things are on screen, in pixels, in the host's own coordinates. */
@@ -131,9 +155,10 @@ class DesktopGeometry(
     fun slotRect(slot: Int) = Rect(dockLeft + slot * slotW, dockTop, dockLeft + (slot + 1) * slotW, dockTop + dockH)
 
     fun rectOf(item: GridItem): Rect =
-        if (item.page == DOCK_PAGE) slotRect(item.col.toInt()) else cellRect(item.col, item.row, item.spanX, item.spanY)
+        if (item.page == DOCK_PAGE) slotRect(item.col.toInt() % dockCols.coerceAtLeast(1))
+        else cellRect(item.col, item.row, item.spanX, item.spanY)
 
-    fun inDock(p: Offset) = p.y >= dockTop && p.y <= dockTop + dockH
+    fun inDock(p: Offset) = dockH > 0f && p.y >= dockTop && p.y <= dockTop + dockH
     fun inPage(p: Offset) = p.x >= pageLeft && p.x <= pageLeft + pageW && p.y >= pageTop && p.y <= pageTop + pageH
 }
 
@@ -151,15 +176,53 @@ private class DesktopEnv(
     val haptic: () -> Unit,
     val onEmptyLongPress: () -> Unit,
     val onSwipeUp: (GridItem?) -> Unit,
-    val onSwipeDown: (Float, Float) -> Unit
+    val onSwipeDown: (Float, Float) -> Unit,
+    /** Null in the iOS style. */
+    val nova: () -> NovaConfig?,
+    val dockPages: () -> Int,
+    /** Runs a named gesture; false when nothing is set for it. */
+    val gesture: (String) -> Boolean,
+    /** Rotation and double-tap-swipe are only looked for when the host handles them. */
+    val extraGestures: () -> Boolean,
+    val onItemTap: (GridItem) -> Boolean,
+    val onItemSwipeDown: (GridItem) -> Boolean
 )
 
-private enum class Phase { WAIT, SWIPE, PAGER, LONG, DRAG, MULTI, DONE }
+private enum class Phase { WAIT, SWIPE, PAGER, LONG, DRAG, MULTI, DOCK, WRAP, DONE }
 
-private fun hitTest(layout: DesktopLayout, g: DesktopGeometry, page: Int, pos: Offset): GridItem? {
+/** Angle of the line between the first two fingers, in degrees. */
+private fun angleOf(points: List<PointerInputChange>): Float {
+    if (points.size < 2) return 0f
+    val sorted = points.sortedBy { it.id.value }
+    val d = sorted[1].position - sorted[0].position
+    return Math.toDegrees(atan2(d.y, d.x).toDouble()).toFloat()
+}
+
+private fun angleDelta(now: Float, start: Float): Float {
+    var d = now - start
+    while (d > 180f) d -= 360f
+    while (d < -180f) d += 360f
+    return d
+}
+
+/** The gestures every style has, used when the host does not handle them itself. */
+private fun runSharedGesture(vm: MainViewModel, gestures: GestureConfig, id: String): Boolean {
+    val action = when (id) {
+        "doubleTap" -> gestures.doubleTap
+        "pinchIn" -> gestures.pinchIn
+        "pinchOut" -> gestures.pinchOut
+        "twoUp" -> gestures.twoFingerSwipeUp
+        "twoDown" -> gestures.twoFingerSwipeDown
+        else -> return false
+    }
+    vm.executeGesture(action)
+    return true
+}
+
+private fun hitTest(layout: DesktopLayout, g: DesktopGeometry, page: Int, pos: Offset, dockPage: Int = 0): GridItem? {
     if (g.inDock(pos)) {
         if (pos.x < g.dockLeft || pos.x > g.dockLeft + g.dockW) return null
-        val slot = ((pos.x - g.dockLeft) / g.slotW).toInt()
+        val slot = ((pos.x - g.dockLeft) / g.slotW).toInt() + dockPage * g.dockCols
         return layout.items.firstOrNull { it.page == DOCK_PAGE && it.col.toInt() == slot }
     }
     if (!g.inPage(pos)) return null
@@ -180,11 +243,13 @@ private fun computeDrop(env: DesktopEnv, pos: Offset): DropAction {
         return DropAction.Zone(((pos.x / g.width) * zones).toInt().coerceIn(0, zones - 1))
     }
 
-    if (pos.y >= g.dockTop - g.dockH * 0.15f && item.type != GridItemType.WIDGET) {
-        val slot = ((pos.x - g.dockLeft) / g.slotW).toInt().coerceIn(0, g.dockCols - 1)
+    if (g.dockH > 0f && pos.y >= g.dockTop - g.dockH * 0.15f && item.type != GridItemType.WIDGET) {
+        val local = ((pos.x - g.dockLeft) / g.slotW).toInt().coerceIn(0, g.dockCols - 1)
+        // slots are numbered through all dock pages
+        val slot = local + env.ui.dockPage * g.dockCols
         val occupant = layout.items.firstOrNull { it.page == DOCK_PAGE && it.col.toInt() == slot && it.id != item.id }
         if (occupant == null) return DropAction.Move(DOCK_PAGE, slot.toFloat(), 0f)
-        val centre = g.dockLeft + (slot + 0.5f) * g.slotW
+        val centre = g.dockLeft + (local + 0.5f) * g.slotW
         return if (item.type == GridItemType.APP && abs(pos.x - centre) < g.slotW * 0.2f) {
             DropAction.IntoFolder(occupant.id, DOCK_PAGE, slot.toFloat(), 0f)
         } else {
@@ -208,8 +273,15 @@ private fun computeDrop(env: DesktopEnv, pos: Offset): DropAction {
             row = floor(fy)
         }
     } else {
-        col = ((pos.x - env.ui.dragGrab.x - g.pageLeft) / g.cellW).roundToInt().toFloat()
-        row = ((pos.y - env.ui.dragGrab.y - g.pageTop) / g.cellH).roundToInt().toFloat()
+        val fx = (pos.x - env.ui.dragGrab.x - g.pageLeft) / g.cellW
+        val fy = (pos.y - env.ui.dragGrab.y - g.pageTop) / g.cellH
+        if (env.nova() != null && env.settings().enableSubgridPositioning) {
+            col = (fx * 2f).roundToInt() / 2f
+            row = (fy * 2f).roundToInt() / 2f
+        } else {
+            col = fx.roundToInt().toFloat()
+            row = fy.roundToInt().toFloat()
+        }
     }
     col = col.coerceIn(0f, (layout.columns - item.spanX).toFloat().coerceAtLeast(0f))
     row = row.coerceIn(0f, (layout.rows - item.spanY).toFloat().coerceAtLeast(0f))
@@ -225,6 +297,10 @@ private fun computeDrop(env: DesktopEnv, pos: Offset): DropAction {
             return if (item.type == GridItemType.APP && near) DropAction.IntoFolder(o.id, page, o.col, o.row)
             else DropAction.Swap(o.id, page, o.col, o.row)
         }
+    }
+    // Nova can let widgets and icons sit on top of each other
+    if (env.nova()?.allowOverlap == true && (!single || others.any { it.spanX > 1 || it.spanY > 1 })) {
+        return DropAction.Move(page, col, row)
     }
     val spot = layout.findNearestFreeCell(page, col, row, item.spanX, item.spanY, ignoreId = item.id)
     return if (spot != null) DropAction.Move(page, spot.first.toFloat(), spot.second.toFloat()) else DropAction.None
@@ -258,6 +334,13 @@ private fun performDrop(env: DesktopEnv, action: DropAction) {
 private fun turnPage(env: DesktopEnv, dir: Int) {
     val layout = env.layout()
     val dragged = env.ui.dragItem ?: return
+    val g = env.geo()
+    val dockPages = env.dockPages()
+    if (dockPages > 1 && g.dockH > 0f && env.ui.dragPos.y >= g.dockTop) {
+        // held at the edge of the dock: turn the dock, not the desktop
+        env.ui.dockPage = (env.ui.dockPage + dir).coerceIn(0, dockPages - 1)
+        return
+    }
     val cur = env.pagerState.currentPage - env.leading
     val target = cur + dir
     if (target < 0) return
@@ -295,7 +378,11 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
         val slop = viewConfiguration.touchSlop
         val edge = 30.dp.toPx()
         val start = down.position
-        val hit = hitTest(layout, g, deskPage, start)
+        val hit = hitTest(layout, g, deskPage, start, ui.dockPage)
+        // a second touch right after a tap on empty space may become "double tap, then swipe"
+        val afterTap = env.extraGestures() && hit == null && down.uptimeMillis - lastTapTime < 350L &&
+            (start - lastTapPos).getDistance() < slop * 8
+        var startAngle = 0f
         val longMs = if (ui.editMode && hit != null) 140L else viewConfiguration.longPressTimeoutMillis
         var latest = down.uptimeMillis
         var phase = Phase.WAIT
@@ -339,7 +426,7 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                             phase = Phase.DRAG
                         } else {
                             val rect = g.rectOf(hit)
-                            if (hit.type == GridItemType.APP) {
+                            if (hit.type == GridItemType.APP && env.nova() == null) {
                                 env.vm.showAppMenu(AppMenuRequest(hit.ref, rect, gridItemId = hit.id))
                             } else {
                                 ui.itemMenu = ItemMenu(hit, rect)
@@ -374,7 +461,7 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                                     }
                                     if (inBadge) ui.removeAsk = hit
                                     event.changes.forEach { it.consume() }
-                                } else {
+                                } else if (!env.onItemTap(hit)) {
                                     when (hit.type) {
                                         GridItemType.APP -> env.vm.launchKey(hit.ref)
                                         GridItemType.FOLDER -> env.vm.setOpenFolder(hit.ref)
@@ -385,7 +472,7 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                                 ui.editMode = false
                             } else if (latest - lastTapTime < 320L && (start - lastTapPos).getDistance() < slop * 5) {
                                 lastTapTime = 0L
-                                env.vm.executeGesture(env.settings().gestures.doubleTap)
+                                env.gesture("doubleTap")
                             } else {
                                 lastTapTime = latest
                                 lastTapPos = start
@@ -410,16 +497,20 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                         fired = false
                         startSpan = spanOf(pressed)
                         startCentroid = centroidOf(pressed)
+                        startAngle = angleOf(pressed)
                     } else if (!fired) {
                         val dSpan = spanOf(pressed) - startSpan
                         val dy = centroidOf(pressed).y - startCentroid.y
-                        val gestures = env.settings().gestures
-                        if (abs(dSpan) > slop * 5) {
+                        val turn = if (env.extraGestures()) angleDelta(angleOf(pressed), startAngle) else 0f
+                        if (abs(turn) > 28f && abs(dSpan) < slop * 5) {
                             fired = true
-                            env.vm.executeGesture(if (dSpan < 0) gestures.pinchIn else gestures.pinchOut)
+                            env.gesture(if (turn > 0f) "rotateCw" else "rotateCcw")
+                        } else if (abs(dSpan) > slop * 5) {
+                            fired = true
+                            env.gesture(if (dSpan < 0) "pinchIn" else "pinchOut")
                         } else if (abs(dy) > slop * 5) {
                             fired = true
-                            env.vm.executeGesture(if (dy < 0) gestures.twoFingerSwipeUp else gestures.twoFingerSwipeDown)
+                            env.gesture(if (dy < 0) "twoUp" else "twoDown")
                         }
                     }
                     event.changes.forEach { it.consume() }
@@ -433,18 +524,54 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                 when (phase) {
                     Phase.WAIT -> if (delta.getDistance() > slop) {
                         ui.pressedId = null
-                        phase = if (abs(delta.y) > abs(delta.x)) Phase.SWIPE else Phase.PAGER
+                        val pages = layout.pageCount
+                        val wraps = env.mode == HomeMode.GRID && env.leading == 0 && pages > 1 &&
+                            env.settings().infiniteHomeScroll &&
+                            ((deskPage == 0 && delta.x > 0f) || (deskPage == pages - 1 && delta.x < 0f))
+                        phase = when {
+                            abs(delta.y) > abs(delta.x) -> Phase.SWIPE
+                            env.dockPages() > 1 && g.inDock(start) -> Phase.DOCK
+                            wraps -> Phase.WRAP
+                            else -> Phase.PAGER
+                        }
                     }
                     Phase.SWIPE -> {
                         if (!fired && abs(delta.y) > slop * 4) {
                             fired = true
-                            if (delta.y < 0) env.onSwipeUp(hit) else env.onSwipeDown(start.x / g.width, start.y / g.height)
+                            if (delta.y < 0) {
+                                if (afterTap && env.gesture("doubleTapSwipeUp")) lastTapTime = 0L
+                                else env.onSwipeUp(hit)
+                            } else if (afterTap && env.gesture("doubleTapSwipeDown")) {
+                                lastTapTime = 0L
+                            } else if (hit == null || !env.onItemSwipeDown(hit)) {
+                                env.onSwipeDown(start.x / g.width, start.y / g.height)
+                            }
                         }
                         p.consume()
                     }
                     Phase.PAGER -> break
+                    Phase.DOCK -> {
+                        // sideways swipe on a dock with several pages
+                        if (!fired && abs(delta.x) > slop * 3) {
+                            fired = true
+                            ui.dockPage = (ui.dockPage + if (delta.x < 0f) 1 else -1).coerceIn(0, env.dockPages() - 1)
+                        }
+                        p.consume()
+                    }
+                    Phase.WRAP -> {
+                        // endless scrolling: past the last page comes the first one
+                        if (!fired && abs(delta.x) > slop * 4) {
+                            fired = true
+                            val target = if (delta.x < 0f) 0 else layout.pageCount - 1
+                            env.scope.launch { env.pagerState.animateScrollToPage(target) }
+                        }
+                        p.consume()
+                    }
                     Phase.LONG -> {
-                        if (hit != null && delta.getDistance() > slop) {
+                        if (hit != null && delta.getDistance() > slop && env.nova()?.lockDesktop == true) {
+                            env.vm.showToast("Desktop is locked")
+                            phase = Phase.DONE
+                        } else if (hit != null && delta.getDistance() > slop) {
                             env.vm.dismissAppMenu()
                             ui.itemMenu = null
                             val rect = g.rectOf(hit)
@@ -510,7 +637,15 @@ fun DesktopHost(
     onSwipeUp: (GridItem?) -> Unit,
     onSwipeDown: (xFraction: Float, yFraction: Float) -> Unit,
     indicator: @Composable (currentDesktopPage: Int, pageCount: Int) -> Unit,
-    extraPage: @Composable (pagerPage: Int) -> Unit
+    extraPage: @Composable (pagerPage: Int) -> Unit,
+    /** Set by the Nova style only: scroll effect, dock pages, label and badge look, lock, overlap. */
+    nova: NovaConfig? = null,
+    /** Named gestures (double tap, pinch, rotate...). Returns false when nothing is set for one. */
+    onGesture: ((id: String) -> Boolean)? = null,
+    /** Return true to replace what a tap on an item normally does. */
+    onItemTap: ((GridItem) -> Boolean)? = null,
+    /** Return true when a swipe down that started on an item was used up. */
+    onItemSwipeDown: ((GridItem) -> Boolean)? = null
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -521,14 +656,20 @@ fun DesktopHost(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val hPad = if (iosStyle) 14.dp else 8.dp
+        val hPad = if (nova != null) nova.pagePadding.dp.dp else if (iosStyle) 14.dp else 8.dp
         val dockSide = if (iosStyle) 12.dp else 8.dp
+        val showDock = nova?.dockEnabled ?: true
+        val dockPages = (nova?.dockPages ?: 1).coerceIn(1, 3)
+        val labelLines = (nova?.labelLines ?: 1).coerceIn(1, 2)
+        val dockScale = ((nova?.dockIconPercent ?: 100) / 100f).coerceIn(0.7f, 1.3f)
         val pageW = maxWidth - hPad * 2
         val cellW = pageW / layout.columns
-        val labelRoom = if (settings.showAppLabels) (settings.labelSizeSp + 12).dp else 0.dp
+        val labelRoom = if (settings.showAppLabels) ((settings.labelSizeSp + 3) * labelLines + 9).dp else 0.dp
         val baseIcon = minOf(cellW * 0.68f, 62.dp)
         val dockLabels = settings.showDockLabels && !iosStyle
-        val dockH = baseIcon + (if (dockLabels) labelRoom else 0.dp) + (if (iosStyle) 30.dp else 20.dp)
+        val dockH = if (showDock) {
+            baseIcon * dockScale.coerceAtLeast(1f) + (if (dockLabels) (settings.labelSizeSp + 12).dp else 0.dp) + (if (iosStyle) 30.dp else 20.dp)
+        } else 0.dp
         val indicatorH = if (iosStyle) 42.dp else 24.dp
         val dockBottomGap = navBottom + if (iosStyle) 10.dp else 4.dp
         val pageTop = statusTop + topReserve
@@ -536,7 +677,7 @@ fun DesktopHost(
         val pageH = (dockTop - indicatorH - pageTop).coerceAtLeast(120.dp)
         val cellH = pageH / layout.rows
         val iconSize = minOf(baseIcon, cellH - labelRoom - 10.dp).coerceAtLeast(30.dp) * (settings.iconSizePercent / 100f)
-        val dockIcon = minOf(baseIcon * (settings.iconSizePercent / 100f), dockH - 14.dp)
+        val dockIcon = minOf(baseIcon * (settings.iconSizePercent / 100f) * dockScale, dockH - 14.dp).coerceAtLeast(1.dp)
         val dockW = maxWidth - dockSide * 2
         val slotW = dockW / layout.dockColumns.coerceAtLeast(1)
 
@@ -565,6 +706,11 @@ fun DesktopHost(
         val emptyLongState = rememberUpdatedState(onEmptyLongPress)
         val swipeUpState = rememberUpdatedState(onSwipeUp)
         val swipeDownState = rememberUpdatedState(onSwipeDown)
+        val novaState = rememberUpdatedState(nova)
+        val dockPagesState = rememberUpdatedState(dockPages)
+        val gestureState = rememberUpdatedState(onGesture)
+        val itemTapState = rememberUpdatedState(onItemTap)
+        val itemSwipeDownState = rememberUpdatedState(onItemSwipeDown)
         val env = remember(mode, ui, pagerState, leadingPages) {
             DesktopEnv(
                 mode = mode,
@@ -580,9 +726,23 @@ fun DesktopHost(
                 haptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                 onEmptyLongPress = { emptyLongState.value() },
                 onSwipeUp = { swipeUpState.value(it) },
-                onSwipeDown = { x, y -> swipeDownState.value(x, y) }
+                onSwipeDown = { x, y -> swipeDownState.value(x, y) },
+                nova = { novaState.value },
+                dockPages = { dockPagesState.value },
+                gesture = { id ->
+                    val handler = gestureState.value
+                    if (handler != null) handler(id) else runSharedGesture(vm, settingsState.value.gestures, id)
+                },
+                extraGestures = { gestureState.value != null },
+                onItemTap = { item -> itemTapState.value?.invoke(item) ?: false },
+                onItemSwipeDown = { item -> itemSwipeDownState.value?.invoke(item) ?: false }
             )
         }
+        LaunchedEffect(dockPages) {
+            if (ui.dockPage >= dockPages) ui.dockPage = dockPages - 1
+        }
+        val pageEffect = nova?.scrollEffect ?: NovaScrollEffect.NONE
+        val dockShift = (ui.dockPage * layout.dockColumns).toFloat()
 
         val chromeAlpha by remember(leadingPages, layout.pageCount) {
             derivedStateOf {
@@ -632,7 +792,17 @@ fun DesktopHost(
             ) { pagerPage ->
                 val desk = pagerPage - leadingPages
                 if (desk >= 0 && desk < layout.pageCount) {
-                    Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (pageEffect == NovaScrollEffect.NONE) Modifier
+                                else Modifier.graphicsLayer {
+                                    val off = (pagerState.currentPage - pagerPage) + pagerState.currentPageOffsetFraction
+                                    novaPageEffect(pageEffect, off.coerceIn(-1f, 1f))
+                                }
+                            )
+                    ) {
                         Box(
                             Modifier
                                 .padding(start = hPad, top = pageTop)
@@ -650,7 +820,9 @@ fun DesktopHost(
                                         settings = settings,
                                         appMap = appMap,
                                         vm = vm,
-                                        ui = ui
+                                        ui = ui,
+                                        nova = nova,
+                                        labelLines = labelLines
                                     )
                                 }
                             }
@@ -661,36 +833,67 @@ fun DesktopHost(
                 }
             }
 
-            Box(
-                Modifier
-                    .offset(x = dockSide, y = dockTop)
-                    .size(dockW, dockH)
-                    .graphicsLayer { alpha = chromeAlpha }
-            ) {
-                if (iosStyle) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .clip(RoundedCornerShape(34.dp))
-                            .background(Color(0x47FFFFFF))
-                    )
-                } else if (settings.dockShowGlassBackground) {
-                    Box(Modifier.matchParentSize().omniGlassCard(28.dp))
-                }
-                HoverHighlight(ui, DOCK_PAGE, slotW, dockH, dockIcon)
-                layout.dockItems.forEach { item ->
-                    key(item.id) {
-                        DesktopItemView(
-                            item = item,
-                            cellW = slotW,
-                            cellH = dockH,
-                            iconSize = dockIcon,
-                            showLabel = dockLabels,
-                            settings = settings,
-                            appMap = appMap,
-                            vm = vm,
-                            ui = ui
+            if (showDock) {
+                Box(
+                    Modifier
+                        .offset(x = dockSide, y = dockTop)
+                        .size(dockW, dockH)
+                        .graphicsLayer { alpha = chromeAlpha }
+                ) {
+                    if (iosStyle) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(34.dp))
+                                .background(Color(0x47FFFFFF))
                         )
+                    } else if (settings.dockShowGlassBackground) {
+                        if (nova != null && nova.dockBgColor != 0L) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .clip(RoundedCornerShape(nova.dockBgRadius.coerceIn(0, 40).dp))
+                                    .background(Color(nova.dockBgColor).copy(alpha = nova.dockBgAlpha.coerceIn(0f, 1f)))
+                            )
+                        } else {
+                            Box(Modifier.matchParentSize().omniGlassCard(28.dp))
+                        }
+                    }
+                    HoverHighlight(ui, DOCK_PAGE, slotW, dockH, dockIcon, colShift = dockShift)
+                    val dockShown = if (dockPages > 1) layout.dockPageItems(ui.dockPage) else layout.dockItems
+                    dockShown.forEach { item ->
+                        key(item.id) {
+                            DesktopItemView(
+                                item = item,
+                                cellW = slotW,
+                                cellH = dockH,
+                                iconSize = dockIcon,
+                                showLabel = dockLabels,
+                                settings = settings,
+                                appMap = appMap,
+                                vm = vm,
+                                ui = ui,
+                                nova = nova,
+                                colShift = dockShift
+                            )
+                        }
+                    }
+                    if (dockPages > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 2.dp)
+                        ) {
+                            repeat(dockPages) { i ->
+                                Box(
+                                    Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (i == ui.dockPage) 0.9f else 0.35f))
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -770,15 +973,64 @@ fun DesktopHost(
                     showLabel = false,
                     settings = settings,
                     appMap = appMap,
-                    vm = vm
+                    vm = vm,
+                    nova = nova
                 )
             }
         }
     }
 }
 
+/**
+ * Moves one pager page for a scroll effect. [off] is how far the page is from the middle
+ * of the screen in pages: above zero it has gone to the left, below zero it waits on the right.
+ */
+fun GraphicsLayerScope.novaPageEffect(effect: NovaScrollEffect, off: Float) {
+    if (off == 0f) return
+    val a = abs(off)
+    when (effect) {
+        NovaScrollEffect.NONE -> Unit
+        NovaScrollEffect.CUBE_OUT -> {
+            cameraDistance = 24f * density
+            transformOrigin = TransformOrigin(if (off > 0f) 1f else 0f, 0.5f)
+            rotationY = -90f * off
+        }
+        NovaScrollEffect.CUBE_IN -> {
+            cameraDistance = 24f * density
+            transformOrigin = TransformOrigin(if (off > 0f) 1f else 0f, 0.5f)
+            rotationY = 90f * off
+        }
+        NovaScrollEffect.CARD_STACK -> if (off > 0f) {
+            // the page you leave stays where it is and sinks back; the next one slides over it
+            translationX = size.width * off
+            scaleX = 1f - 0.2f * a
+            scaleY = 1f - 0.2f * a
+            alpha = 1f - a
+        }
+        NovaScrollEffect.TABLET -> {
+            cameraDistance = 24f * density
+            rotationY = 30f * off
+        }
+        NovaScrollEffect.ZOOM -> {
+            scaleX = 1f - 0.25f * a
+            scaleY = 1f - 0.25f * a
+            alpha = 1f - 0.6f * a
+        }
+        NovaScrollEffect.WHEEL -> {
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            rotationZ = -18f * off
+        }
+        NovaScrollEffect.FLIP -> {
+            cameraDistance = 30f * density
+            translationX = size.width * off
+            rotationY = -180f * off
+            alpha = if (a > 0.5f) 0f else 1f
+        }
+    }
+}
+
 @Composable
-private fun HoverHighlight(ui: DesktopUiState, page: Int, cellW: Dp, cellH: Dp, iconSize: Dp) {
+private fun HoverHighlight(ui: DesktopUiState, page: Int, cellW: Dp, cellH: Dp, iconSize: Dp, colShift: Float = 0f) {
     val item = ui.dragItem ?: return
     val (col, row, folder) = when (val h = ui.hover) {
         is DropAction.Move -> if (h.page == page) Triple(h.col, h.row, false) else return
@@ -791,7 +1043,7 @@ private fun HoverHighlight(ui: DesktopUiState, page: Int, cellW: Dp, cellH: Dp, 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .offset(x = cellW * col, y = cellH * row)
+            .offset(x = cellW * (col - colShift), y = cellH * row)
             .size(cellW * spanX, cellH * spanY)
     ) {
         if (folder) {
@@ -822,13 +1074,40 @@ private fun DesktopItemContent(
     showLabel: Boolean,
     settings: LauncherSettings,
     appMap: Map<String, AppEntry>,
-    vm: MainViewModel
+    vm: MainViewModel,
+    nova: NovaConfig? = null,
+    labelLines: Int = 1
 ) {
     when (item.type) {
-        GridItemType.APP -> AppIconTile(appMap[item.ref], settings, iconSize, showLabel)
+        GridItemType.APP -> {
+            val app = appMap[item.ref]
+            if (nova == null) {
+                AppIconTile(app, settings, iconSize, showLabel)
+            } else {
+                NovaTile(
+                    settings, nova, showLabel, app?.displayName ?: "",
+                    badge = app?.badgeCount ?: 0, locked = app?.isLocked == true, lines = labelLines
+                ) { AppIconImage(app = app, size = iconSize, shape = iconShapeToCompose(settings.iconShape)) }
+            }
+        }
         GridItemType.FOLDER -> {
             val folder = settings.folders.firstOrNull { it.id == item.ref }
-            if (folder != null) FolderIconTile(folder, appMap, settings, iconSize, showLabel)
+            if (folder != null && nova == null) {
+                FolderIconTile(folder, appMap, settings, iconSize, showLabel)
+            } else if (folder != null && nova != null) {
+                val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
+                NovaTile(
+                    settings, nova, showLabel, folder.name,
+                    badge = apps.sumOf { it.badgeCount }, locked = false, lines = labelLines
+                ) {
+                    FolderIconImage(
+                        apps = apps,
+                        style = folder.style ?: settings.folderStyle,
+                        size = iconSize,
+                        shape = iconShapeToCompose(settings.iconShape)
+                    )
+                }
+            }
         }
         GridItemType.WIDGET -> {
             val widget = settings.widgets.firstOrNull { it.id == item.ref }
@@ -844,6 +1123,100 @@ private fun DesktopItemContent(
     }
 }
 
+/** Nova's own icon tile: label colour, shadow, font and lines, badge colour and corner. */
+@Composable
+private fun NovaTile(
+    settings: LauncherSettings,
+    nova: NovaConfig,
+    showLabel: Boolean,
+    label: String,
+    badge: Int,
+    locked: Boolean,
+    lines: Int,
+    icon: @Composable () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            icon()
+            if (badge > 0 && settings.badgeStyle != BadgeStyle.NONE) {
+                val align = when (nova.badgeCorner) {
+                    NovaCorner.TOP_END -> Alignment.TopEnd
+                    NovaCorner.TOP_START -> Alignment.TopStart
+                    NovaCorner.BOTTOM_END -> Alignment.BottomEnd
+                    NovaCorner.BOTTOM_START -> Alignment.BottomStart
+                }
+                val dx = if (nova.badgeCorner == NovaCorner.TOP_END || nova.badgeCorner == NovaCorner.BOTTOM_END) 5.dp else (-5).dp
+                val dy = if (nova.badgeCorner == NovaCorner.TOP_END || nova.badgeCorner == NovaCorner.TOP_START) (-5).dp else 5.dp
+                val fill = Color(nova.badgeColor)
+                if (settings.badgeStyle == BadgeStyle.DOT) {
+                    Box(
+                        Modifier
+                            .align(align)
+                            .offset(x = dx, y = dy)
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(fill)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(align)
+                            .offset(x = dx, y = dy)
+                            .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                            .clip(CircleShape)
+                            .background(fill)
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = if (badge > 99) "99+" else badge.toString(),
+                            color = if (fill.luminance() > 0.6f) Color.Black else Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            if (locked) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(if (nova.badgeCorner == NovaCorner.BOTTOM_END) Alignment.BottomStart else Alignment.BottomEnd)
+                        .offset(x = if (nova.badgeCorner == NovaCorner.BOTTOM_END) (-4).dp else 4.dp, y = 4.dp)
+                        .size(17.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xE6111827))
+                ) { Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(10.dp)) }
+            }
+        }
+        if (showLabel) {
+            val condensed = remember {
+                runCatching { FontFamily(Typeface.create("sans-serif-condensed", Typeface.NORMAL)) }.getOrDefault(FontFamily.Default)
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = label,
+                color = Color(nova.labelColor),
+                fontSize = settings.labelSizeSp.sp,
+                lineHeight = (settings.labelSizeSp + 3).sp,
+                maxLines = lines.coerceIn(1, 2),
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                fontWeight = when (nova.labelFont) {
+                    NovaLabelFont.MEDIUM -> FontWeight.Medium
+                    NovaLabelFont.LIGHT -> FontWeight.Light
+                    else -> FontWeight.Normal
+                },
+                fontFamily = if (nova.labelFont == NovaLabelFont.CONDENSED) condensed else FontFamily.Default,
+                style = if (nova.labelShadow) TextStyle(shadow = LabelShadow) else TextStyle.Default,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun DesktopItemView(
     item: GridItem,
@@ -854,11 +1227,14 @@ private fun DesktopItemView(
     settings: LauncherSettings,
     appMap: Map<String, AppEntry>,
     vm: MainViewModel,
-    ui: DesktopUiState
+    ui: DesktopUiState,
+    nova: NovaConfig? = null,
+    labelLines: Int = 1,
+    colShift: Float = 0f
 ) {
     val density = LocalDensity.current
     val row = if (item.page == DOCK_PAGE) 0f else item.row
-    val target = with(density) { IntOffset((cellW * item.col).roundToPx(), (cellH * row).roundToPx()) }
+    val target = with(density) { IntOffset((cellW * (item.col - colShift)).roundToPx(), (cellH * row).roundToPx()) }
     val pos by animateIntOffsetAsState(target, spring(stiffness = Spring.StiffnessMediumLow), label = "pos")
     val beingDragged = ui.dragItem?.id == item.id
     val scale by animateFloatAsState(if (ui.pressedId == item.id) 0.9f else 1f, label = "press")
@@ -887,7 +1263,7 @@ private fun DesktopItemView(
                 rotationZ = if (item.type == GridItemType.WIDGET) rotation * 0.35f else rotation
             }
     ) {
-        DesktopItemContent(item, iconSize, showLabel, settings, appMap, vm)
+        DesktopItemContent(item, iconSize, showLabel, settings, appMap, vm, nova, labelLines)
         if (ui.editMode) {
             val labelRoom = if (showLabel) (settings.labelSizeSp + 12).dp else 0.dp
             val badgeMod = if (item.type == GridItemType.WIDGET) {
@@ -919,11 +1295,27 @@ private fun DesktopItemView(
 /** Long-press menu for a folder or a widget on the desktop. */
 @Composable
 fun DesktopItemMenu(mode: HomeMode, ui: DesktopUiState, layout: DesktopLayout, settings: LauncherSettings, vm: MainViewModel) {
+    val pickFor = ui.swipeDownFor
+    if (pickFor != null) {
+        val allApps by vm.appMap.collectAsState()
+        AppPickerDialog(
+            title = "Swipe down opens",
+            apps = allApps.values.filter { !it.isHidden && it.key != pickFor }.sortedBy { it.displayName.lowercase() },
+            vm = vm,
+            onDismiss = { ui.swipeDownFor = null },
+            onPick = { picked ->
+                vm.novaUpdate { it.copy(iconSwipeDown = it.iconSwipeDown + (pickFor to picked.key)) }
+                ui.swipeDownFor = null
+            }
+        )
+    }
     val menu = ui.itemMenu ?: return
     val item = menu.item
     val close = { ui.itemMenu = null }
     AnchoredPopup(anchor = menu.anchor, onDismiss = close) {
-        if (item.type == GridItemType.FOLDER) {
+        if (item.type == GridItemType.APP) {
+            NovaAppMenuRows(mode, item, ui, settings, vm, close)
+        } else if (item.type == GridItemType.FOLDER) {
             val folder = settings.folders.firstOrNull { it.id == item.ref }
             MenuHeader(folder?.name ?: "Folder", "${folder?.appKeys?.size ?: 0} apps")
             MenuRow(Icons.Rounded.FolderOpen, "Open") {
@@ -934,6 +1326,14 @@ fun DesktopItemMenu(mode: HomeMode, ui: DesktopUiState, layout: DesktopLayout, s
             MenuRow(Icons.Rounded.Style, "Folder look", trailing = current.title) {
                 val all = FolderStyle.entries
                 vm.setFolderStyle(item.ref, all[(all.indexOf(current) + 1) % all.size])
+            }
+            if (mode == HomeMode.GRID) {
+                val tapFirst = item.ref in settings.novaConfig.folderTapFirst
+                MenuRow(Icons.Rounded.TouchApp, "Tap opens first app", trailing = if (tapFirst) "On" else "Off") {
+                    vm.novaUpdate { c ->
+                        c.copy(folderTapFirst = if (tapFirst) c.folderTapFirst - item.ref else c.folderTapFirst + item.ref)
+                    }
+                }
             }
             MenuDivider()
             MenuRow(Icons.Rounded.CallSplit, "Ungroup apps") {
@@ -984,6 +1384,88 @@ fun DesktopItemMenu(mode: HomeMode, ui: DesktopUiState, layout: DesktopLayout, s
                 vm.removeItem(mode, item.id)
                 close()
             }
+        }
+    }
+}
+
+/** Nova's long-press menu of an app on the desktop: notifications, shortcuts and the icon's own settings. */
+@Composable
+private fun NovaAppMenuRows(
+    mode: HomeMode,
+    item: GridItem,
+    ui: DesktopUiState,
+    settings: LauncherSettings,
+    vm: MainViewModel,
+    close: () -> Unit
+) {
+    val appMap by vm.appMap.collectAsState()
+    val app = appMap[item.ref]
+    if (app == null) {
+        MenuHeader("App not found")
+        MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from Home") {
+            vm.removeItem(mode, item.id)
+            close()
+        }
+        return
+    }
+    val notifications by vm.notifications.collectAsState()
+    val shortcuts by produceState(initialValue = emptyList<ShortcutEntry>(), app.packageName) {
+        value = vm.loadShortcuts(app)
+    }
+    val key = app.key
+    MenuHeader(
+        title = app.displayName,
+        subtitle = app.category.title,
+        leading = { AppIconImage(app, 34.dp, iconShapeToCompose(settings.iconShape)) }
+    )
+    notifications.filter { it.packageName == app.packageName }.take(2).forEach { n ->
+        NotificationCard(n, Modifier.padding(horizontal = 10.dp, vertical = 3.dp), onOpened = close)
+    }
+    if (shortcuts.isNotEmpty()) {
+        MenuDivider()
+        shortcuts.take(5).forEach { s ->
+            ShortcutRow(s) {
+                vm.startShortcut(s)
+                close()
+            }
+        }
+    }
+    MenuDivider()
+    MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from Home") {
+        vm.removeItem(mode, item.id)
+        close()
+    }
+    MenuRow(Icons.Rounded.Edit, "Edit") {
+        vm.setEditingApp(key)
+        close()
+    }
+    val downTarget = settings.novaConfig.iconSwipeDown[key]?.let { appMap[it] }
+    MenuRow(Icons.Rounded.ArrowDownward, "Swipe down opens", trailing = downTarget?.displayName ?: "Nothing") {
+        ui.swipeDownFor = key
+        close()
+    }
+    if (downTarget != null) {
+        MenuRow(Icons.Rounded.Clear, "Clear swipe down") {
+            vm.novaUpdate { it.copy(iconSwipeDown = it.iconSwipeDown - key) }
+            close()
+        }
+    }
+    MenuRow(if (app.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (app.isHidden) "Unhide" else "Hide app") {
+        vm.toggleAppHidden(key)
+        close()
+    }
+    MenuRow(if (app.isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock, if (app.isLocked) "Remove lock" else "Lock app") {
+        vm.toggleAppLocked(key)
+        close()
+    }
+    MenuRow(Icons.Rounded.Info, "App info") {
+        vm.openAppInfo(app)
+        close()
+    }
+    if (!app.isSystemApp) {
+        MenuRow(Icons.Rounded.Delete, "Uninstall", tint = Color(0xFFFF6B6B)) {
+            vm.uninstallApp(app.packageName)
+            close()
         }
     }
 }

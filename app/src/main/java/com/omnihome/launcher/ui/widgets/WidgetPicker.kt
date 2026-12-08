@@ -2,11 +2,11 @@ package com.omnihome.launcher.ui.widgets
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -49,58 +49,16 @@ import com.omnihome.launcher.ui.components.FullSheet
 import com.omnihome.launcher.ui.components.PillTabs
 import com.omnihome.launcher.ui.components.SectionCard
 import com.omnihome.launcher.ui.components.SliderRow
-import com.omnihome.launcher.ui.components.SwatchRow
+import com.omnihome.launcher.ui.components.SwitchRow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Ready-made looks, in the spirit of colour widget packs. */
-val widgetStylePresets: List<Pair<String, WidgetStyle>> = listOf(
-    "Glass" to WidgetStyle(),
-    "Midnight" to WidgetStyle(background = WidgetBackground.SOLID, colorA = 0xFF0B0B0F, accentColor = 0xFF0A84FF),
-    "Paper" to WidgetStyle(background = WidgetBackground.SOLID, colorA = 0xFFF5F5F0, textColor = 0xFF111111, accentColor = 0xFFFF3B30),
-    "Sunset" to WidgetStyle(background = WidgetBackground.GRADIENT, colorA = 0xFFFF5E62, colorB = 0xFFFF9966, accentColor = 0xFFFFF3B0),
-    "Ocean" to WidgetStyle(background = WidgetBackground.GRADIENT, colorA = 0xFF2563EB, colorB = 0xFF38BDF8, accentColor = 0xFFBAE6FD),
-    "Forest" to WidgetStyle(background = WidgetBackground.GRADIENT, colorA = 0xFF134E4A, colorB = 0xFF22C55E, accentColor = 0xFFBBF7D0),
-    "Candy" to WidgetStyle(background = WidgetBackground.GRADIENT, colorA = 0xFFEC4899, colorB = 0xFF8B5CF6, accentColor = 0xFFFDE68A),
-    "Mono" to WidgetStyle(background = WidgetBackground.SOLID, colorA = 0xFF1C1C1E, accentColor = 0xFFFFD60A, font = WidgetFont.MONO),
-    "Serif" to WidgetStyle(background = WidgetBackground.SOLID, colorA = 0xFF2B2118, textColor = 0xFFF5E6D3, accentColor = 0xFFE0A458, font = WidgetFont.SERIF),
-    "Clear" to WidgetStyle(background = WidgetBackground.CLEAR)
-)
-
-@Composable
-private fun PresetStrip(selected: WidgetStyle, onPick: (WidgetStyle) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-    ) {
-        widgetStylePresets.forEach { (name, style) ->
-            val active = selected.copy(opacity = 1f) == style
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onPick(style) }) {
-                val swatch = when (style.background) {
-                    WidgetBackground.GRADIENT -> Brush.linearGradient(listOf(Color(style.colorA), Color(style.colorB)))
-                    WidgetBackground.SOLID -> Brush.linearGradient(listOf(Color(style.colorA), Color(style.colorA)))
-                    else -> Brush.linearGradient(listOf(Color(0x40FFFFFF), Color(0x1AFFFFFF)))
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(swatch)
-                        .border(if (active) 2.5.dp else 1.dp, if (active) Color(0xFF0A84FF) else Color(0x40FFFFFF), RoundedCornerShape(14.dp))
-                ) {
-                    Text("Aa", color = Color(style.textColor), fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = widgetFontFamily(style.font))
-                }
-                Text(name, color = Color(0xFFCBD5E1), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
-    }
-}
+/** Ready-made looks by name, kept for code that wants the simple list. */
+val widgetStylePresets: List<Pair<String, WidgetStyle>> get() = widgetStyleGallery.map { it.name to it.style }
 
 @Composable
 private fun SizeButton(label: String, onClick: () -> Unit) {
@@ -117,6 +75,16 @@ private fun SizeButton(label: String, onClick: () -> Unit) {
     )
 }
 
+/** Swallows touches so a preview does not react to them. */
+@Composable
+private fun BoxScope.TouchShield() {
+    Box(
+        Modifier
+            .matchParentSize()
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
+    )
+}
+
 /** The list you add widgets from: built-in ones, your own designs, and widgets of other apps. */
 @Composable
 fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
@@ -128,7 +96,23 @@ fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
     val columns = if (mode == HomeMode.IOS) settings.ios.columns else settings.nova.columns
     var tab by remember { mutableIntStateOf(0) }
     var style by remember { mutableStateOf(WidgetStyle()) }
+    var category by remember { mutableStateOf("All") }
+    var editAfter by remember { mutableStateOf(false) }
+    val variants = remember { mutableStateMapOf<ReadyWidgetKind, Int>() }
+    val categories = remember { listOf("All") + ReadyWidgetKind.entries.map { it.category }.distinct() }
     val close = { vm.closeWidgetPicker() }
+
+    fun add(kind: ReadyWidgetKind, spanX: Int, spanY: Int) {
+        val widget = WidgetInstance(
+            id = LayoutSeeder.newId("w"),
+            readyKind = kind,
+            style = style,
+            variant = variants[kind] ?: 0
+        )
+        vm.addWidget(widget, spanX, spanY, toToday)
+        vm.closeWidgetPicker()
+        if (editAfter) vm.setEditingWidget(widget.id)
+    }
 
     FullSheet(
         title = "Widgets",
@@ -143,58 +127,72 @@ fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
         PillTabs(listOf("Built-in", "My designs", "From apps"), tab) { tab = it }
         when (tab) {
             0 -> {
-                PresetStrip(style) { style = it }
+                val kinds = remember(category) {
+                    ReadyWidgetKind.entries.filter { category == "All" || it.category == category }
+                }
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 40.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(ReadyWidgetKind.entries, key = { it.name }) { kind ->
+                    item(key = "__looks") {
                         Column {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(kind.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(kind.category, color = Color(0xFF94A3B8), fontSize = 12.sp)
-                                }
+                            StyleGallery(style, settings.savedWidgetStyles) { style = it }
+                            ChoiceRow("Kind of widget", categories, category, { it }) { category = it }
+                            SwitchRow(
+                                "Open the editor after adding", editAfter,
+                                "Change colours, font, photo, timed designs and the tap action right away"
+                            ) { editAfter = it }
+                        }
+                    }
+                    items(kinds, key = { it.name }) { kind ->
+                        val names = remember(kind) { kind.variantNames() }
+                        val variant = (variants[kind] ?: 0).coerceIn(0, names.lastIndex)
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            Text(kind.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(kind.category, color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                            val preview = remember(kind, style, variant) {
+                                WidgetInstance(id = "preview_${kind.name}", readyKind = kind, style = style, variant = variant)
                             }
-                            val preview = remember(kind, style) { WidgetInstance(id = "preview_${kind.name}", readyKind = kind, style = style) }
                             Box(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(preview.listHeight(emptyList()))
                             ) {
                                 WidgetView(preview, vm, Modifier.fillMaxSize())
-                                // previews must not react to touches
-                                Box(
-                                    Modifier
-                                        .matchParentSize()
-                                        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
-                                )
+                                TouchShield()
+                            }
+                            if (names.size > 1) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .padding(top = 10.dp)
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    names.forEachIndexed { i, name ->
+                                        Text(
+                                            name,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (i == variant) Color(0xFF0A84FF) else Color(0x1FFFFFFF))
+                                                .clickable { variants[kind] = i }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
                                 if (!gridMode) {
-                                    SizeButton("Add") {
-                                        vm.addReadyWidget(kind, columns, 2, style, toToday)
-                                        close()
-                                    }
+                                    SizeButton("Add") { add(kind, columns, 2) }
                                 } else if (kind == ReadyWidgetKind.SEARCH_BAR) {
-                                    SizeButton("Add") {
-                                        vm.addReadyWidget(kind, columns, 1, style)
-                                        close()
-                                    }
+                                    SizeButton("Add") { add(kind, columns, 1) }
                                 } else {
-                                    SizeButton("Small  2×2") {
-                                        vm.addReadyWidget(kind, 2, 2, style)
-                                        close()
-                                    }
-                                    SizeButton("Medium  $columns×2") {
-                                        vm.addReadyWidget(kind, columns, 2, style)
-                                        close()
-                                    }
-                                    SizeButton("Large  $columns×4") {
-                                        vm.addReadyWidget(kind, columns, 4, style)
-                                        close()
-                                    }
+                                    SizeButton("Small  2×2") { add(kind, 2, 2) }
+                                    SizeButton("Medium  $columns×2") { add(kind, columns, 2) }
+                                    SizeButton("Large  $columns×4") { add(kind, columns, 4) }
                                 }
                             }
                         }
@@ -343,13 +341,27 @@ private fun ExternalWidgetList(vm: MainViewModel, onPick: (AppWidgetProviderInfo
     }
 }
 
-private val worldZones = listOf(
-    "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Asia/Hong_Kong", "Australia/Sydney",
-    "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Moscow", "Africa/Johannesburg",
-    "America/New_York", "America/Chicago", "America/Los_Angeles", "America/Toronto", "America/Sao_Paulo"
-)
+// -------------------------------------------------------------------- editor
 
-/** Change how one built-in widget looks: colours, font, background, and its own content. */
+/** A row of pills where each pill stands for a text value stored in the widget's options. */
+@Composable
+private fun OptionChoice(
+    title: String,
+    widget: WidgetInstance,
+    key: String,
+    default: String,
+    choices: List<Pair<String, String>>,
+    onChange: (WidgetInstance) -> Unit
+) {
+    val current = widget.opt(key, default)
+    val selected = choices.firstOrNull { it.first == current } ?: choices.first()
+    ChoiceRow(title, choices, selected, { it.second }) { onChange(widget.withOpt(key, it.first)) }
+}
+
+/**
+ * Change one built-in widget: its design, its own content, its look, the designs it switches to
+ * on a schedule and what a tap on it does.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
@@ -357,17 +369,43 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
     val id = editingId ?: return
     val stored = settings.widgets.firstOrNull { it.id == id }
     if (stored == null) {
-        LaunchedEffect(id) { vm.setEditingWidget(null) }
+        // a widget that was just added needs a moment to reach the saved settings
+        LaunchedEffect(id) {
+            delay(1500)
+            vm.setEditingWidget(null)
+        }
         return
     }
     val context = LocalContext.current
+    val apps by vm.apps.collectAsState()
     var draft by remember(id) { mutableStateOf(stored) }
-    var pickingDate by remember { mutableStateOf(false) }
-    val kind = draft.readyKind
+    var ruleId by remember(id) { mutableStateOf<String?>(null) }
+    var tab by remember(id) { mutableIntStateOf(0) }
+    var subPage by remember(id) { mutableStateOf<String?>(null) }
+    /** "countdown" or the id of the to-do whose date is being set. */
+    var dateFor by remember(id) { mutableStateOf<String?>(null) }
+
+    val rule = draft.timedRules.firstOrNull { it.id == ruleId }
+    val shown = rule?.widget ?: draft
+    val kind = shown.readyKind
+
+    fun wrap(next: WidgetInstance): WidgetInstance {
+        val r = rule ?: return next
+        return draft.copy(
+            timedRules = draft.timedRules.map {
+                if (it.id == r.id) it.copy(widget = next.copy(id = draft.id, timedRules = emptyList())) else it
+            }
+        )
+    }
+
+    fun stage(next: WidgetInstance) {
+        draft = wrap(next)
+    }
 
     fun commit(next: WidgetInstance) {
-        draft = next
-        vm.updateWidget(next)
+        val whole = wrap(next)
+        draft = whole
+        vm.updateWidget(whole)
     }
 
     fun keep(uris: List<android.net.Uri>): List<String> = uris.map { uri ->
@@ -377,14 +415,28 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
 
     val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            commit(draft.copy(style = draft.style.copy(background = WidgetBackground.PHOTO, backgroundPhotoUri = keep(listOf(uri)).first())))
+            commit(shown.copy(style = shown.style.copy(background = WidgetBackground.PHOTO, backgroundPhotoUri = keep(listOf(uri)).first())))
         }
     }
     val photosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) commit(draft.copy(photoUris = keep(uris).take(12)))
+        if (uris.isNotEmpty()) commit(shown.copy(photoUris = (shown.photoUris + keep(uris)).distinct().takeLast(30)))
     }
 
-    FullSheet(title = "Edit widget", subtitle = kind?.title, onClose = { vm.setEditingWidget(null) }) {
+    // Back closes the open sub page first, then leaves the timed design, then the editor itself
+    BackHandler(enabled = subPage != null || rule != null) {
+        if (subPage != null) subPage = null else ruleId = null
+    }
+
+    FullSheet(
+        title = when {
+            subPage == "apps" -> "Choose an app"
+            subPage == "cities" -> "Cities"
+            rule != null -> "Timed design"
+            else -> "Edit widget"
+        },
+        subtitle = kind?.title,
+        onClose = { vm.setEditingWidget(null) }
+    ) {
         Box(
             Modifier
                 .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -396,155 +448,370 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(draft.listHeight(settings.customWidgyConfigs).coerceAtMost(210.dp))
+                    .height(shown.listHeight(settings.customWidgyConfigs).coerceAtMost(190.dp))
             ) {
-                WidgetView(draft, vm, Modifier.fillMaxSize())
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
+                // the preview always shows the design being edited, whatever the time is
+                WidgetView(shown.copy(timedRules = emptyList(), tapAction = GestureAction.NONE), vm, Modifier.fillMaxSize())
+                TouchShield()
+            }
+        }
+
+        when (subPage) {
+            "apps" -> AppChooser(vm) { entry ->
+                commit(shown.copy(tapAction = GestureAction.OPEN_APP, tapPackage = entry.packageName))
+                subPage = null
+            }
+
+            "cities" -> CityChooser(shown.timeZoneIds) { zone ->
+                val next = if (zone in shown.timeZoneIds) shown.timeZoneIds - zone else (shown.timeZoneIds + zone).takeLast(8)
+                commit(shown.copy(timeZoneIds = next))
+            }
+
+            else -> {
+                val tabs = if (rule == null) listOf("Design", "Look", "Timed", "Tap") else listOf("Design", "Look", "Tap")
+                val current = tabs.getOrElse(tab) { "Design" }
+                if (rule != null) {
+                    Text(
+                        "‹  Back to the main design",
+                        color = Color(0xFF7DD3FC),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                ruleId = null
+                                tab = 2
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+                PillTabs(tabs, tabs.indexOf(current)) { tab = it }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    when (current) {
+                        "Design" -> DesignSection(
+                            widget = shown,
+                            settings = settings,
+                            vm = vm,
+                            onChange = { commit(it) },
+                            onStage = { stage(it) },
+                            onSave = { vm.updateWidget(draft) },
+                            onPickDate = { dateFor = it },
+                            onPickPhotos = { photosPicker.launch(arrayOf("image/*")) },
+                            onOpenCities = { subPage = "cities" }
+                        )
+
+                        "Look" -> WidgetLookSection(
+                            style = shown.style,
+                            settings = settings,
+                            vm = vm,
+                            onChange = { commit(shown.copy(style = it)) },
+                            onStage = { stage(shown.copy(style = it)) },
+                            onSave = { vm.updateWidget(draft) },
+                            onPickPhoto = { backgroundPicker.launch(arrayOf("image/*")) }
+                        )
+
+                        "Timed" -> TimedWidgetSection(
+                            widget = draft,
+                            onChange = {
+                                draft = it
+                                vm.updateWidget(it)
+                            },
+                            onEditDesign = {
+                                ruleId = it
+                                tab = 0
+                            }
+                        )
+
+                        else -> WidgetTapSection(
+                            widget = shown,
+                            appLabel = shown.tapPackage?.let { pkg ->
+                                apps.firstOrNull { it.packageName == pkg }?.displayName ?: pkg
+                            },
+                            onChange = { commit(it) },
+                            onChooseApp = { subPage = "apps" }
+                        )
+                    }
+                    Spacer(Modifier.height(30.dp))
+                }
+            }
+        }
+    }
+
+    val pickingFor = dateFor
+    if (pickingFor != null) {
+        val todo = settings.todoItems.firstOrNull { it.id == pickingFor }
+        val startDay = when {
+            pickingFor == "countdown" && shown.targetEpochDay > 0L -> shown.targetEpochDay
+            todo != null && todo.dueEpochDay > 0L -> todo.dueEpochDay
+            else -> LocalDate.now().toEpochDay()
+        }
+        val state = rememberDatePickerState(initialSelectedDateMillis = startDay * 86_400_000L)
+        DatePickerDialog(
+            onDismissRequest = { dateFor = null },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        val day = millis / 86_400_000L
+                        if (pickingFor == "countdown") {
+                            commit(shown.copy(targetEpochDay = day).withOpt("from", LocalDate.now().toEpochDay().toString()))
+                        } else {
+                            vm.updateSettings { s ->
+                                s.copy(todoItems = s.todoItems.map { if (it.id == pickingFor) it.copy(dueEpochDay = day) else it })
+                            }
+                        }
+                    }
+                    dateFor = null
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                Row {
+                    if (pickingFor != "countdown") {
+                        TextButton(onClick = {
+                            vm.updateSettings { s ->
+                                s.copy(todoItems = s.todoItems.map { if (it.id == pickingFor) it.copy(dueEpochDay = 0L) else it })
+                            }
+                            dateFor = null
+                        }) { Text("No date") }
+                    }
+                    TextButton(onClick = { dateFor = null }) { Text("Cancel") }
+                }
+            }
+        ) { DatePicker(state = state) }
+    }
+}
+
+/** The "Design" tab: which design of the kind to draw, and the widget's own content and choices. */
+@Composable
+private fun DesignSection(
+    widget: WidgetInstance,
+    settings: LauncherSettings,
+    vm: MainViewModel,
+    onChange: (WidgetInstance) -> Unit,
+    onStage: (WidgetInstance) -> Unit,
+    onSave: () -> Unit,
+    onPickDate: (String) -> Unit,
+    onPickPhotos: () -> Unit,
+    onOpenCities: () -> Unit
+) {
+    val kind = widget.readyKind ?: return
+    val context = LocalContext.current
+    val names = remember(kind) { kind.variantNames() }
+    if (names.size > 1) {
+        SectionCard("Design") {
+            val indexes = names.indices.toList()
+            ChoiceRow(null, indexes, widget.variant.coerceIn(0, names.lastIndex), { names[it] }) {
+                onChange(widget.copy(variant = it))
+            }
+        }
+    }
+
+    when (kind) {
+        ReadyWidgetKind.ANALOG_CLOCK -> SectionCard("Clock") {
+            SwitchRow("Second hand", widget.optBool("seconds", true)) { onChange(widget.withOpt("seconds", it)) }
+        }
+
+        ReadyWidgetKind.WORLD_CLOCK -> SectionCard("Cities") {
+            val zones = widget.timeZoneIds
+            if (zones.isEmpty()) {
+                Text(
+                    "Showing New York, London, Dubai and Tokyo until you choose your own.",
+                    color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            zones.forEach { zone ->
+                ClickRow(zoneCityName(zone), value = "Remove") { onChange(widget.copy(timeZoneIds = zones - zone)) }
+            }
+            ClickRow("Add or remove cities", "Search every time zone. Up to 8.") { onOpenCities() }
+        }
+
+        ReadyWidgetKind.MONTH_CALENDAR -> SectionCard("Calendar") {
+            SwitchRow("Week starts on Monday", widget.optBool("monday")) { onChange(widget.withOpt("monday", it)) }
+            SwitchRow("Dots on days with events", widget.optBool("events"), "Reads your calendar") { on ->
+                onChange(widget.withOpt("events", on))
+                if (on && !WidgetLiveData.hasCalendarPermission(context)) vm.requestPermission("calendar")
+            }
+        }
+
+        ReadyWidgetKind.AGENDA -> SectionCard("Agenda") {
+            Column(Modifier.padding(12.dp)) {
+                OutlinedTextField(
+                    value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
+                    label = { Text("Heading (empty shows Agenda)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OptionChoice(
+                "Look ahead", widget, "days", "7",
+                listOf("1" to "Today", "3" to "3 days", "7" to "A week", "14" to "2 weeks", "30" to "A month"), onChange
+            )
+        }
+
+        ReadyWidgetKind.CALENDAR_COUNTDOWN -> SectionCard("Countdown") {
+            Column(Modifier.padding(12.dp)) {
+                OutlinedTextField(
+                    value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
+                    label = { Text("What are you counting to?") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+            }
+            ClickRow(
+                title = "Date",
+                subtitle = "After the day has passed it counts the days since",
+                value = if (widget.targetEpochDay > 0L) {
+                    LocalDate.ofEpochDay(widget.targetEpochDay).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
+                } else "New Year"
+            ) { onPickDate("countdown") }
+            SwitchRow("Every year", widget.optBool("yearly"), "For birthdays and anniversaries") { onChange(widget.withOpt("yearly", it)) }
+        }
+
+        ReadyWidgetKind.WEATHER_HOURLY, ReadyWidgetKind.WEATHER_WEEK, ReadyWidgetKind.WEATHER_DETAILS -> SectionCard("Weather") {
+            SwitchRow("Fahrenheit", widget.optBool("fahrenheit")) { onChange(widget.withOpt("fahrenheit", it)) }
+            Text(
+                "Tap the widget on the home screen to refresh it.",
+                color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
+
+        ReadyWidgetKind.STEP_RINGS, ReadyWidgetKind.ACTIVITY_RINGS -> SectionCard("Goals") {
+            val goal = widget.optInt("goal", 8000)
+            SliderRow("Steps a day", "%,d".format(goal), goal.toFloat(), 1000f..30000f, steps = 57, onFinished = onSave) {
+                onStage(widget.withOpt("goal", ((it / 500f).toInt() * 500).toString()))
+            }
+            if (kind == ReadyWidgetKind.ACTIVITY_RINGS) {
+                val km = widget.optInt("kmGoal", 5)
+                SliderRow("Distance", "$km km", km.toFloat(), 1f..30f, steps = 28, onFinished = onSave) {
+                    onStage(widget.withOpt("kmGoal", it.toInt().toString()))
+                }
+                val kcal = widget.optInt("kcalGoal", 300)
+                SliderRow("Energy", "$kcal kcal", kcal.toFloat(), 50f..1500f, steps = 28, onFinished = onSave) {
+                    onStage(widget.withOpt("kcalGoal", ((it / 50f).toInt() * 50).toString()))
+                }
+                Text(
+                    "The phone counts steps only. Distance and energy are estimated from your steps.",
+                    color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
         }
 
-        Column(
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
-            SectionCard("Ready looks") {
-                PresetStrip(draft.style) { commit(draft.copy(style = it.copy(backgroundPhotoUri = draft.style.backgroundPhotoUri))) }
+        ReadyWidgetKind.PHOTO_SLIDESHOW -> SectionCard("Photos") {
+            ClickRow("Add photos", "${widget.photoUris.size} chosen. More than one makes a slideshow. Up to 30.") { onPickPhotos() }
+            if (widget.photoUris.isNotEmpty()) {
+                ClickRow("Remove all photos", titleColor = Color(0xFFFF6B6B)) { onChange(widget.copy(photoUris = emptyList())) }
             }
-
-            when (kind) {
-                ReadyWidgetKind.QUOTE -> SectionCard("Words") {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = draft.text, onValueChange = { commit(draft.copy(text = it)) },
-                            label = { Text("Your quote (empty shows a daily quote)") }, maxLines = 4, modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = draft.title, onValueChange = { commit(draft.copy(title = it)) },
-                            label = { Text("By") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                ReadyWidgetKind.NOTE -> SectionCard("Note") {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = draft.title, onValueChange = { commit(draft.copy(title = it)) },
-                            label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = draft.text, onValueChange = { commit(draft.copy(text = it)) },
-                            label = { Text("Text") }, maxLines = 6, modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                ReadyWidgetKind.CALENDAR_COUNTDOWN -> SectionCard("Countdown") {
-                    Column(Modifier.padding(12.dp)) {
-                        OutlinedTextField(
-                            value = draft.title, onValueChange = { commit(draft.copy(title = it)) },
-                            label = { Text("What are you counting to?") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    ClickRow(
-                        title = "Date",
-                        value = if (draft.targetEpochDay > 0L) {
-                            LocalDate.ofEpochDay(draft.targetEpochDay).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
-                        } else "New Year"
-                    ) { pickingDate = true }
-                }
-                ReadyWidgetKind.PHOTO_SLIDESHOW -> SectionCard("Photos") {
-                    ClickRow("Choose photos", "${draft.photoUris.size} chosen. More than one makes a slideshow.") {
-                        photosPicker.launch(arrayOf("image/*"))
-                    }
-                    Column(Modifier.padding(12.dp)) {
-                        OutlinedTextField(
-                            value = draft.text, onValueChange = { commit(draft.copy(text = it)) },
-                            label = { Text("Caption (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                ReadyWidgetKind.WORLD_CLOCK -> SectionCard("Cities") {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        worldZones.chunked(3).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                row.forEach { zone ->
-                                    val on = zone in draft.timeZoneIds
-                                    Text(
-                                        zone.substringAfterLast("/").replace("_", " "),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (on) Color(0xFF0A84FF) else Color(0x1FFFFFFF))
-                                            .clickable {
-                                                val next = if (on) draft.timeZoneIds - zone else (draft.timeZoneIds + zone).takeLast(6)
-                                                commit(draft.copy(timeZoneIds = next))
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                else -> Unit
+            if (widget.photoUris.size > 1) {
+                OptionChoice(
+                    "Next photo every", widget, "interval", "7",
+                    listOf("4" to "4 s", "7" to "7 s", "15" to "15 s", "60" to "1 min", "600" to "10 min", "3600" to "1 hour"), onChange
+                )
+                SwitchRow("Shuffle", widget.optBool("shuffle")) { onChange(widget.withOpt("shuffle", it)) }
             }
-
-            SectionCard("Background") {
-                ChoiceRow(null, WidgetBackground.entries, draft.style.background, { it.title }) {
-                    if (it == WidgetBackground.PHOTO && draft.style.backgroundPhotoUri == null) backgroundPicker.launch(arrayOf("image/*"))
-                    else commit(draft.copy(style = draft.style.copy(background = it)))
-                }
-                if (draft.style.background == WidgetBackground.PHOTO) {
-                    ClickRow("Change photo") { backgroundPicker.launch(arrayOf("image/*")) }
-                }
-                if (draft.style.background == WidgetBackground.SOLID || draft.style.background == WidgetBackground.GRADIENT) {
-                    SwatchRow("Colour", draft.style.colorA) { commit(draft.copy(style = draft.style.copy(colorA = it))) }
-                }
-                if (draft.style.background == WidgetBackground.GRADIENT) {
-                    SwatchRow("Second colour", draft.style.colorB) { commit(draft.copy(style = draft.style.copy(colorB = it))) }
-                }
-                if (draft.style.background != WidgetBackground.CLEAR && draft.style.background != WidgetBackground.PHOTO) {
-                    SliderRow(
-                        title = "See-through",
-                        valueText = "${(draft.style.opacity * 100).toInt()}%",
-                        value = draft.style.opacity,
-                        range = 0.15f..1f,
-                        onFinished = { vm.updateWidget(draft) }
-                    ) { draft = draft.copy(style = draft.style.copy(opacity = it)) }
+            SwitchRow("Show the whole photo", widget.optBool("fit"), "Off fills the widget and crops the edges") {
+                onChange(widget.withOpt("fit", it))
+            }
+            OptionChoice(
+                "On top of the photo", widget, "overlay", "caption",
+                listOf("caption" to "Caption", "time" to "Time", "date" to "Date", "both" to "Time and date", "none" to "Nothing"), onChange
+            )
+            if (widget.opt("overlay", "caption") == "caption") {
+                Column(Modifier.padding(12.dp)) {
+                    OutlinedTextField(
+                        value = widget.text, onValueChange = { onChange(widget.copy(text = it)) },
+                        label = { Text("Caption (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
-
-            SectionCard("Text") {
-                SwatchRow("Text colour", draft.style.textColor) { commit(draft.copy(style = draft.style.copy(textColor = it))) }
-                SwatchRow("Highlight colour", draft.style.accentColor) { commit(draft.copy(style = draft.style.copy(accentColor = it))) }
-                ChoiceRow("Font", WidgetFont.entries, draft.style.font, { it.title }) {
-                    commit(draft.copy(style = draft.style.copy(font = it)))
-                }
-            }
-            Spacer(Modifier.height(30.dp))
         }
+
+        ReadyWidgetKind.NOTES_TODO -> {
+            SectionCard("List") {
+                Column(Modifier.padding(12.dp)) {
+                    OutlinedTextField(
+                        value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
+                        label = { Text("Heading (empty shows To-do)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                SwitchRow("Hide finished tasks", widget.optBool("hideDone")) { onChange(widget.withOpt("hideDone", it)) }
+                if (settings.todoItems.any { it.done }) {
+                    ClickRow("Delete finished tasks") {
+                        vm.updateSettings { s -> s.copy(todoItems = s.todoItems.filterNot { it.done }) }
+                    }
+                }
+            }
+            SectionCard("Due dates") {
+                val open = settings.todoItems.filter { !it.done }
+                if (open.isEmpty()) {
+                    Text(
+                        "No open tasks. Add one with + on the widget.",
+                        color = Color(0xFF94A3B8), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+                open.forEach { item ->
+                    ClickRow(item.text, value = if (item.dueEpochDay > 0L) dueLabel(item.dueEpochDay) else "No date") { onPickDate(item.id) }
+                }
+            }
+        }
+
+        ReadyWidgetKind.NOTE -> SectionCard("Note") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
+                    label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = widget.text, onValueChange = { onChange(widget.copy(text = it)) },
+                    label = { Text("Text") }, maxLines = 6, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        ReadyWidgetKind.QUOTE -> SectionCard("Words") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = widget.text, onValueChange = { onChange(widget.copy(text = it)) },
+                    label = { Text("Your quotes, one per line (empty shows built-in ones)") }, maxLines = 6, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
+                    label = { Text("By") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OptionChoice("New quote every", widget, "every", "day", listOf("day" to "Day", "hour" to "Hour"), onChange)
+        }
+
+        ReadyWidgetKind.CUSTOM_TEXT -> SectionCard("Text") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
+                    label = { Text("Small heading (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = widget.text, onValueChange = { onChange(widget.copy(text = it)) },
+                    label = { Text("Your text") }, maxLines = 6, modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OptionChoice("Line up", widget, "align", "center", listOf("left" to "Left", "center" to "Centre", "right" to "Right"), onChange)
+            val size = widget.optInt("size", 20)
+            SliderRow("Letter size", "$size", size.toFloat(), 10f..60f, onFinished = onSave) {
+                onStage(widget.withOpt("size", it.toInt().toString()))
+            }
+        }
+
+        ReadyWidgetKind.BLANK -> Text(
+            "This widget is empty on purpose. Use it to keep a free space between icons and other widgets.",
+            color = Color(0xFF94A3B8), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 8.dp)
+        )
+
+        else -> Unit
     }
 
-    if (pickingDate) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = (if (draft.targetEpochDay > 0L) draft.targetEpochDay else LocalDate.now().toEpochDay()) * 86_400_000L
-        )
-        DatePickerDialog(
-            onDismissRequest = { pickingDate = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { commit(draft.copy(targetEpochDay = it / 86_400_000L)) }
-                    pickingDate = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { pickingDate = false }) { Text("Cancel") } }
-        ) { DatePicker(state = state) }
+    SectionCard("Widget type") {
+        ChoiceRow(null, ReadyWidgetKind.entries, kind, { it.title }) {
+            if (it != kind) onChange(widget.copy(readyKind = it, variant = 0))
+        }
     }
 }

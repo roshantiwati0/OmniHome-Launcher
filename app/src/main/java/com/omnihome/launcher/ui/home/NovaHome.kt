@@ -1,49 +1,122 @@
 package com.omnihome.launcher.ui.home
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.GestureAction
 import com.omnihome.launcher.data.model.GridItemType
 import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
+import com.omnihome.launcher.data.model.NovaAction
+import com.omnihome.launcher.data.model.NovaBarFill
+import com.omnihome.launcher.data.model.NovaBarShape
+import com.omnihome.launcher.data.model.NovaBinding
+import com.omnihome.launcher.data.model.NovaConfig
+import com.omnihome.launcher.data.model.NovaPageIndicator
+import com.omnihome.launcher.data.model.novaBinding
+import com.omnihome.launcher.ui.components.novaIsNight
+import com.omnihome.launcher.ui.components.novaRun
+import com.omnihome.launcher.ui.theme.LocalOmniTokens
+import kotlinx.coroutines.launch
 
 /**
- * Nova style: free desktop grid with widgets and folders, a dock,
+ * Nova style: free desktop grid with widgets and folders, a dock that can have pages,
+ * scroll effects, a search bar, gestures on the home screen and on icons,
  * swipe up for the app drawer and long press on empty space for the home menu.
  */
 @Composable
 fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, AppEntry>) {
     val layout = settings.nova
+    val nova = settings.novaConfig
+    val context = LocalContext.current
     val ui = remember { DesktopUiState() }
-    val pagerState = rememberPagerState(pageCount = { layout.pageCount })
+    val scope = rememberCoroutineScope()
+    val defaultPage = nova.defaultPage.coerceIn(0, (layout.pageCount - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = defaultPage, pageCount = { layout.pageCount })
+    val settingsState = rememberUpdatedState(settings)
+    val defaultState = rememberUpdatedState(defaultPage)
+    val goDefault: () -> Unit = { scope.launch { pagerState.animateScrollToPage(defaultState.value) } }
+
+    // settings arrive a moment after the first frame: show the default page once they are there
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(layout.seeded, layout.pageCount) {
+        if (!placed && layout.seeded) {
+            placed = true
+            if (pagerState.currentPage != defaultPage) pagerState.scrollToPage(defaultPage)
+        }
+    }
 
     LaunchedEffect(Unit) {
         vm.homeEvents.collect {
             ui.itemMenu = null
             ui.resizeId = null
-            pagerState.animateScrollToPage(0)
+            val s = settingsState.value
+            if (pagerState.currentPage != defaultState.value) {
+                pagerState.animateScrollToPage(defaultState.value)
+            } else if (s.gestures.homeButton == GestureAction.NONE) {
+                // a plain home-button action is run by the view model; app and Nova-only ones here
+                val binding = s.novaBinding("homeButton")
+                if (!binding.isNothing) vm.novaRun(binding, context, goDefault)
+            }
         }
     }
 
-    val scope = rememberCoroutineScope()
-    BackHandler(enabled = ui.itemMenu != null || ui.resizeId != null || pagerState.currentPage != 0) {
+    BackHandler(enabled = ui.itemMenu != null || ui.resizeId != null || pagerState.currentPage != defaultPage) {
         if (ui.itemMenu != null || ui.resizeId != null) {
             ui.itemMenu = null
             ui.resizeId = null
         } else {
-            scope.launch { pagerState.animateScrollToPage(0) }
+            goDefault()
+        }
+    }
+
+    val runGesture: (String) -> Boolean = { id ->
+        val binding = settings.novaBinding(id)
+        if (binding.isNothing) {
+            false
+        } else {
+            vm.novaRun(binding, context, goDefault)
+            true
         }
     }
 
@@ -59,20 +132,56 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
             leadingPages = 0,
             trailingPages = 0,
             iosStyle = false,
-            topReserve = 6.dp,
+            topReserve = if (nova.searchBar) 66.dp else 6.dp,
             onEmptyLongPress = { vm.setHomeMenuOpen(true) },
             onSwipeUp = { item ->
-                val app = item?.takeIf { it.type == GridItemType.APP }?.let { appMap[it.ref] }
-                if (app?.swipeUpKey != null) vm.handleIconSwipeUp(app)
-                else vm.executeGesture(settings.gestures.swipeUp)
+                val app = if (item != null && item.type == GridItemType.APP) appMap[item.ref] else null
+                if (item != null && item.type == GridItemType.FOLDER && item.ref in nova.folderTapFirst) {
+                    vm.setOpenFolder(item.ref)
+                } else if (app?.swipeUpKey != null) {
+                    vm.handleIconSwipeUp(app)
+                } else {
+                    runGesture("swipeUp")
+                }
             },
             onSwipeDown = { x, y ->
                 if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner)
-                else vm.executeGesture(settings.gestures.swipeDown)
+                else runGesture("swipeDown")
             },
-            indicator = { current, count -> PageDots(current, count) },
-            extraPage = {}
+            indicator = { current, count -> NovaIndicator(nova.pageIndicator, current, count) },
+            extraPage = {},
+            nova = nova,
+            onGesture = runGesture,
+            onItemTap = { item ->
+                val first = if (item.type == GridItemType.FOLDER && item.ref in nova.folderTapFirst) {
+                    settings.folders.firstOrNull { it.id == item.ref }?.appKeys?.firstOrNull()
+                } else null
+                if (first != null) {
+                    vm.launchKey(first)
+                    true
+                } else {
+                    false
+                }
+            },
+            onItemSwipeDown = { item ->
+                val target = if (item.type == GridItemType.APP) nova.iconSwipeDown[item.ref] else null
+                if (target != null) {
+                    vm.launchKey(target)
+                    true
+                } else {
+                    false
+                }
+            }
         )
+        if (nova.searchBar && ui.dragItem == null) {
+            NovaSearchBar(
+                nova, vm, context,
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp)
+            )
+        }
         DesktopItemMenu(HomeMode.GRID, ui, layout, settings, vm)
         WidgetResizeBar(
             HomeMode.GRID, ui, layout, vm,
@@ -80,5 +189,84 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
         )
+    }
+}
+
+@Composable
+private fun NovaIndicator(style: NovaPageIndicator, current: Int, count: Int) {
+    if (count <= 1) return
+    when (style) {
+        NovaPageIndicator.DOTS -> PageDots(current, count)
+        NovaPageIndicator.NONE -> Unit
+        NovaPageIndicator.NUMBERS -> Text(
+            "${current + 1} / $count",
+            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color(0x33000000))
+                .padding(horizontal = 10.dp, vertical = 2.dp)
+        )
+        NovaPageIndicator.LINE -> {
+            val track = 110.dp
+            Box(
+                Modifier
+                    .size(width = track, height = 3.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x40FFFFFF))
+            ) {
+                Box(
+                    Modifier
+                        .offset(x = track * current / count)
+                        .width(track / count)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
+            }
+        }
+    }
+}
+
+/** The search bar that stays on top of every desktop page. */
+@Composable
+private fun NovaSearchBar(nova: NovaConfig, vm: MainViewModel, context: Context, modifier: Modifier = Modifier) {
+    val tokens = LocalOmniTokens.current
+    val night = novaIsNight(nova.nightMode)
+    val fillKind = if (nova.searchBarFill == NovaBarFill.LIGHT && nova.nightSearchBar && night) NovaBarFill.DARK else nova.searchBarFill
+    val fill = when (fillKind) {
+        NovaBarFill.GLASS -> Color(0x38FFFFFF)
+        NovaBarFill.LIGHT -> Color(0xF2FFFFFF)
+        NovaBarFill.DARK -> Color(0xE6151824)
+        NovaBarFill.ACCENT -> tokens.accent.copy(alpha = 0.92f)
+    }
+    val ink = if (fillKind == NovaBarFill.LIGHT) Color(0xFF1F2937) else Color.White
+    val shape = when (nova.searchBarShape) {
+        NovaBarShape.PILL -> CircleShape
+        NovaBarShape.ROUNDED -> RoundedCornerShape(14.dp)
+        NovaBarShape.SQUARE -> RoundedCornerShape(3.dp)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(shape)
+            .background(fill)
+            .clickable { vm.setSearchOpen(true) }
+            .padding(start = 16.dp, end = 6.dp)
+    ) {
+        Icon(Icons.Rounded.Search, null, tint = ink, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Text("Search", color = ink.copy(alpha = 0.8f), fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (nova.searchBarMic) {
+            Icon(
+                Icons.Rounded.Mic, "Voice search", tint = ink,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable { vm.novaRun(NovaBinding(nova = NovaAction.VOICE_SEARCH), context) }
+                    .padding(8.dp)
+            )
+        }
     }
 }

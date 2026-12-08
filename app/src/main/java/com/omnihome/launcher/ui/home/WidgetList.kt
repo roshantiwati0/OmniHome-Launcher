@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.WidgetMenuRequest
 import com.omnihome.launcher.data.model.LauncherSettings
+import com.omnihome.launcher.data.model.LayoutSeeder
 import com.omnihome.launcher.ui.components.AnchoredPopup
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.MenuDivider
@@ -117,8 +118,16 @@ fun WidgetListMenuOverlay(vm: MainViewModel) {
         }
         MenuHeader(name)
         if (widget?.readyKind != null) {
-            MenuRow(Icons.Rounded.Palette, "Edit look") {
+            MenuRow(Icons.Rounded.Palette, "Edit widget") {
                 vm.setEditingWidget(req.widgetId)
+                close()
+            }
+            MenuRow(Icons.Rounded.Add, "Duplicate") {
+                vm.addWidget(
+                    widget.copy(id = LayoutSeeder.newId("w")),
+                    2, 2,
+                    req.widgetId in settings.iosTodayWidgetIds
+                )
                 close()
             }
         } else if (widget?.widgyId != null) {

@@ -1,6 +1,12 @@
 package com.omnihome.launcher.ui.widgets
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -23,21 +29,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,22 +68,30 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JavaTextStyle
 import java.time.temporal.ChronoUnit
-import java.util.Calendar
+import java.time.temporal.IsoFields
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 val LocalWidgetAccent = compositionLocalOf { Color(0xFF22D3EE) }
 
+private fun systemFont(name: String): FontFamily =
+    runCatching { FontFamily(Typeface.create(name, Typeface.NORMAL)) }.getOrDefault(FontFamily.Default)
+
 fun widgetFontFamily(font: WidgetFont): FontFamily = when (font) {
     WidgetFont.DEFAULT -> FontFamily.Default
-    WidgetFont.ROUNDED -> runCatching { FontFamily(Typeface.create("sans-serif-rounded", Typeface.NORMAL)) }
-        .getOrDefault(FontFamily.Default)
+    WidgetFont.ROUNDED -> systemFont("sans-serif-rounded")
     WidgetFont.SERIF -> FontFamily.Serif
     WidgetFont.MONO -> FontFamily.Monospace
-    WidgetFont.CONDENSED -> runCatching { FontFamily(Typeface.create("sans-serif-condensed", Typeface.NORMAL)) }
-        .getOrDefault(FontFamily.Default)
+    WidgetFont.CONDENSED -> systemFont("sans-serif-condensed")
     WidgetFont.CURSIVE -> FontFamily.Cursive
+    WidgetFont.LIGHT -> systemFont("sans-serif-light")
+    WidgetFont.THIN -> systemFont("sans-serif-thin")
+    WidgetFont.BLACK -> systemFont("sans-serif-black")
+    WidgetFont.CASUAL -> systemFont("casual")
+    WidgetFont.SMALL_CAPS -> systemFont("sans-serif-smallcaps")
+    WidgetFont.SERIF_MONO -> systemFont("serif-monospace")
 }
 
 @Composable
@@ -81,24 +103,42 @@ fun widgetBackground(style: WidgetStyle, shape: androidx.compose.ui.graphics.Sha
             .background(tokens.glassSurface.copy(alpha = tokens.glassSurface.alpha * a))
             .border(1.dp, tokens.glassStroke, shape)
         WidgetBackground.SOLID -> Modifier.background(Color(style.colorA).copy(alpha = a))
-        WidgetBackground.GRADIENT -> Modifier.background(
-            Brush.linearGradient(listOf(Color(style.colorA).copy(alpha = a), Color(style.colorB).copy(alpha = a)))
-        )
+        WidgetBackground.GRADIENT -> {
+            val from = Color(style.colorA).copy(alpha = a)
+            val to = Color(style.colorB).copy(alpha = a)
+            val angle = style.gradientAngle
+            Modifier.drawBehind {
+                val rad = Math.toRadians(angle.toDouble())
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val half = ((abs(cos(rad)) * size.width + abs(sin(rad)) * size.height) / 2.0).toFloat()
+                val dx = (cos(rad) * half).toFloat()
+                val dy = (sin(rad) * half).toFloat()
+                drawRect(
+                    Brush.linearGradient(
+                        colors = listOf(from, to),
+                        start = Offset(cx - dx, cy - dy),
+                        end = Offset(cx + dx, cy + dy)
+                    )
+                )
+            }
+        }
         WidgetBackground.PHOTO -> Modifier.background(Color(0xFF111827))
         WidgetBackground.CLEAR -> Modifier
     }
 }
 
-/** The card every built-in widget sits in. Colours, font and background come from the widget's style. */
+/** The card every built-in widget sits in. Colours, font, border and background come from the widget's style. */
 @Composable
 fun WidgetFrame(
     style: WidgetStyle,
     modifier: Modifier = Modifier,
-    corner: Dp = 22.dp,
+    corner: Dp = style.cornerRadiusDp.coerceIn(0f, 60f).dp,
     contentPadding: Dp = 14.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
+    val density = LocalDensity.current
     Box(
         modifier = modifier
             .clip(shape)
@@ -109,14 +149,23 @@ fun WidgetFrame(
                 model = style.backgroundPhotoUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(if (style.photoBlurDp > 0.5f) Modifier.blur(style.photoBlurDp.dp) else Modifier)
             )
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.28f)))
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = style.photoDim.coerceIn(0f, 0.9f))))
+        }
+        if (style.tintStrength > 0.01f) {
+            Box(Modifier.matchParentSize().background(Color(style.tintColor).copy(alpha = style.tintStrength.coerceIn(0f, 0.9f))))
+        }
+        if (style.borderWidthDp > 0.1f) {
+            Box(Modifier.matchParentSize().border(style.borderWidthDp.dp, Color(style.borderColor), shape))
         }
         CompositionLocalProvider(
             LocalContentColor provides Color(style.textColor),
             LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = widgetFontFamily(style.font)),
-            LocalWidgetAccent provides Color(style.accentColor)
+            LocalWidgetAccent provides Color(style.accentColor),
+            LocalDensity provides Density(density.density, density.fontScale * style.textScale.coerceIn(0.6f, 1.6f))
         ) {
             Box(
                 modifier = Modifier
@@ -166,45 +215,99 @@ fun WidgetInstance.listHeight(configs: List<WidgyWidgetConfig>): Dp {
         ReadyWidgetKind.SEARCH_BAR -> 62.dp
         ReadyWidgetKind.MONTH_CALENDAR -> 290.dp
         ReadyWidgetKind.WEATHER_WEEK -> 270.dp
-        ReadyWidgetKind.NOTES_TODO -> 220.dp
+        ReadyWidgetKind.NOTES_TODO, ReadyWidgetKind.AGENDA -> 220.dp
         ReadyWidgetKind.WORLD_CLOCK -> 190.dp
         ReadyWidgetKind.PHOTO_SLIDESHOW -> 200.dp
+        ReadyWidgetKind.WEATHER_DETAILS, ReadyWidgetKind.SUN_TIMES -> 180.dp
         ReadyWidgetKind.NEXT_EVENT, ReadyWidgetKind.SYSTEM_MONITOR -> 120.dp
+        ReadyWidgetKind.BLANK -> 80.dp
         else -> 156.dp
     }
 }
 
 @Composable
 fun ReadyWidget(widget: WidgetInstance, vm: MainViewModel, modifier: Modifier = Modifier) {
-    val kind = widget.readyKind ?: return
     val t by vm.telemetry.collectAsState()
-    when (kind) {
-        ReadyWidgetKind.SEARCH_BAR -> SearchBarWidget(widget.style, modifier) { vm.setSearchOpen(true) }
-        ReadyWidgetKind.PHOTO_SLIDESHOW -> WidgetFrame(widget.style, modifier, contentPadding = 0.dp) {
-            PhotoWidget(widget) { vm.setEditingWidget(widget.id) }
-        }
-        else -> WidgetFrame(widget.style, modifier) {
-            when (kind) {
-                ReadyWidgetKind.DIGITAL_CLOCK -> DigitalClockWidget(t)
-                ReadyWidgetKind.FLIP_CLOCK -> FlipClockWidget(t)
-                ReadyWidgetKind.ANALOG_CLOCK -> AnalogClockWidget()
-                ReadyWidgetKind.WORD_CLOCK -> WordClockWidget(t)
-                ReadyWidgetKind.WORLD_CLOCK -> WorldClockWidget(t, widget)
-                ReadyWidgetKind.DATE -> DateWidget(t)
-                ReadyWidgetKind.MONTH_CALENDAR -> MonthCalendarWidget(t)
-                ReadyWidgetKind.CALENDAR_COUNTDOWN -> CountdownWidget(t, widget)
-                ReadyWidgetKind.NEXT_EVENT -> NextEventWidget(t, vm)
-                ReadyWidgetKind.WEATHER_HOURLY -> WeatherWidget(t, vm)
-                ReadyWidgetKind.WEATHER_WEEK -> WeatherWeekWidget(t, vm)
-                ReadyWidgetKind.DUAL_BATTERY -> BatteryWidget(t, vm)
-                ReadyWidgetKind.STEP_RINGS -> StepsWidget(t, vm)
-                ReadyWidgetKind.MUSIC_VISUALIZER -> NowPlayingWidget(vm)
-                ReadyWidgetKind.SYSTEM_MONITOR -> SystemMonitorWidget(t)
-                ReadyWidgetKind.NOTES_TODO -> TodoWidget(vm)
-                ReadyWidgetKind.NOTE -> NoteWidget(widget, vm)
-                ReadyWidgetKind.QUOTE -> QuoteWidget(t, widget)
-                else -> Unit
+    // a timed widget shows another design while its time window is open
+    val w = if (widget.timedRules.isEmpty()) widget else widget.activeDesign(t.hours * 60 + t.minutes, isoDayOfWeekNow())
+    val kind = w.readyKind ?: return
+    val timedActive = w !== widget
+    val openEditor = { vm.setEditingWidget(widget.id) }
+    Box(modifier) {
+        when (kind) {
+            ReadyWidgetKind.SEARCH_BAR -> SearchBarWidget(w.style, Modifier.fillMaxSize()) { vm.setSearchOpen(true) }
+            ReadyWidgetKind.BLANK -> BlankWidget(w)
+            ReadyWidgetKind.PHOTO_SLIDESHOW -> WidgetFrame(w.style, Modifier.fillMaxSize(), contentPadding = 0.dp) {
+                PhotoWidget(w, t, openEditor)
             }
+            else -> WidgetFrame(w.style, Modifier.fillMaxSize()) {
+                when (kind) {
+                    ReadyWidgetKind.DIGITAL_CLOCK -> DigitalClockWidget(t, w.variant)
+                    ReadyWidgetKind.FLIP_CLOCK -> FlipClockWidget(t)
+                    ReadyWidgetKind.ANALOG_CLOCK -> AnalogFace(w.variant, showSeconds = w.optBool("seconds", true))
+                    ReadyWidgetKind.WORD_CLOCK -> WordClockWidget(t)
+                    ReadyWidgetKind.WORLD_CLOCK -> WorldClockWidget(t, w)
+                    ReadyWidgetKind.DATE -> DateWidget(t, w.variant)
+                    ReadyWidgetKind.MONTH_CALENDAR -> MonthCalendarWidget(t, w, vm)
+                    ReadyWidgetKind.CALENDAR_COUNTDOWN -> CountdownWidget(t, w)
+                    ReadyWidgetKind.NEXT_EVENT -> NextEventWidget(t, vm)
+                    ReadyWidgetKind.WEATHER_HOURLY -> WeatherWidget(t, w, vm)
+                    ReadyWidgetKind.WEATHER_WEEK -> WeatherWeekWidget(t, w, vm)
+                    ReadyWidgetKind.DUAL_BATTERY -> BatteryWidget(t, w.variant, vm)
+                    ReadyWidgetKind.STEP_RINGS -> StepsWidget(t, w, vm)
+                    ReadyWidgetKind.MUSIC_VISUALIZER -> NowPlayingWidget(w.variant, vm)
+                    ReadyWidgetKind.SYSTEM_MONITOR -> SystemMonitorWidget(t)
+                    ReadyWidgetKind.NOTES_TODO -> TodoWidget(w, vm)
+                    ReadyWidgetKind.NOTE -> NoteWidget(w, timedActive, openEditor) { vm.updateWidget(widget.copy(text = it)) }
+                    ReadyWidgetKind.QUOTE -> QuoteWidget(t, w)
+                    ReadyWidgetKind.SUN_TIMES -> SunTimesWidget(t, w, vm)
+                    ReadyWidgetKind.MOON_PHASE -> MoonPhaseWidget(t)
+                    ReadyWidgetKind.WEATHER_DETAILS -> WeatherDetailsWidget(t, w, vm)
+                    ReadyWidgetKind.AGENDA -> AgendaWidget(t, w, vm)
+                    ReadyWidgetKind.TIME_PROGRESS -> TimeProgressWidget(t, w.variant)
+                    ReadyWidgetKind.ACTIVITY_RINGS -> ActivityRingsWidget(t, w, vm)
+                    ReadyWidgetKind.CUSTOM_TEXT -> CustomTextWidget(w, openEditor)
+                    else -> Unit
+                }
+            }
+        }
+        if (w.tapAction != GestureAction.NONE) {
+            // a tap action takes the whole widget, so taps no longer reach the buttons inside it
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(w.style.cornerRadiusDp.coerceIn(0f, 60f).dp))
+                    .clickable { vm.runWidgetAction(w.tapAction, w.tapPackage) }
+            )
+        }
+    }
+}
+
+/** A short message with an icon, used when a widget has nothing real to show yet. */
+@Composable
+internal fun WidgetHint(icon: ImageVector, title: String, hint: String, onClick: (() -> Unit)? = null) {
+    val fg = LocalContentColor.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(26.dp))
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+        Text(hint, fontSize = 12.sp, lineHeight = 15.sp, color = fg.copy(alpha = 0.75f), textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The current time, refreshed every second. The shared clock only ticks when the minute changes. */
+@Composable
+internal fun rememberSecondTicker(zone: ZoneId? = null): State<ZonedDateTime> {
+    val z = zone ?: ZoneId.systemDefault()
+    return produceState(initialValue = ZonedDateTime.now(z), z) {
+        while (true) {
+            value = ZonedDateTime.now(z)
+            delay(1000L - (System.currentTimeMillis() % 1000L) + 10L)
         }
     }
 }
@@ -223,6 +326,7 @@ private fun SearchBarWidget(style: WidgetStyle, modifier: Modifier, onClick: () 
                 .fillMaxHeight()
                 .clip(shape)
                 .then(widgetBackground(style, shape))
+                .then(if (style.borderWidthDp > 0.1f) Modifier.border(style.borderWidthDp.dp, Color(style.borderColor), shape) else Modifier)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 18.dp)
         ) {
@@ -243,24 +347,74 @@ private fun SearchBarWidget(style: WidgetStyle, modifier: Modifier, onClick: () 
 // ------------------------------------------------------------------ clocks
 
 @Composable
-private fun DigitalClockWidget(t: SystemTelemetry) {
+private fun DigitalClockWidget(t: SystemTelemetry, variant: Int) {
     val fg = LocalContentColor.current
+    val accent = LocalWidgetAccent.current
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val big = minOf(maxWidth.value / 3.4f, maxHeight.value * 0.5f).coerceIn(26f, 76f)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(t.timeText, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Light, maxLines = 1)
-                if (t.amPm.isNotBlank()) {
+        val w = maxWidth.value
+        val h = maxHeight.value
+        when (variant) {
+            1 -> {
+                val parts = t.timeText.split(":")
+                val big = minOf(w * 0.5f, h * 0.4f).coerceIn(24f, 92f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(parts.getOrNull(0) ?: "--", fontSize = big.sp, lineHeight = (big * 0.98f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(parts.getOrNull(1) ?: "--", fontSize = big.sp, lineHeight = (big * 0.98f).sp, fontWeight = FontWeight.Light, color = accent, maxLines = 1)
+                }
+            }
+            2 -> {
+                val big = minOf(w / 3.2f, h * 0.48f).coerceIn(26f, 80f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(t.dayOfWeek.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                    Text(t.timeText, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Black, maxLines = 1)
                     Text(
-                        t.amPm,
-                        fontSize = (big * 0.28f).sp,
-                        color = fg.copy(alpha = 0.8f),
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 4.dp, bottom = (big * 0.16f).dp)
+                        listOf(t.amPm, "${t.dayOfMonth} ${t.monthName}").filter { it.isNotBlank() }.joinToString("  •  "),
+                        fontSize = 12.sp, color = fg.copy(alpha = 0.8f), maxLines = 1
                     )
                 }
             }
-            Text(t.dateText, fontSize = 13.sp, color = fg.copy(alpha = 0.82f), maxLines = 1)
+            3 -> {
+                val now by rememberSecondTicker()
+                val is24 = t.amPm.isBlank()
+                val text = remember(now, is24) {
+                    now.format(DateTimeFormatter.ofPattern(if (is24) "HH:mm:ss" else "h:mm:ss", Locale.getDefault()))
+                }
+                val big = minOf(w / 4.8f, h * 0.45f).coerceIn(20f, 64f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(text, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(
+                        listOf(t.amPm, t.dateText).filter { it.isNotBlank() }.joinToString("  •  "),
+                        fontSize = 12.sp, color = fg.copy(alpha = 0.8f), maxLines = 1
+                    )
+                }
+            }
+            4 -> {
+                val big = minOf(w / 2.9f, h * 0.62f).coerceIn(26f, 110f)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(t.timeText, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (t.amPm.isNotBlank()) {
+                        Text(t.amPm, fontSize = (big * 0.24f).sp, color = accent, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = (big * 0.16f).dp))
+                    }
+                }
+            }
+            else -> {
+                val big = minOf(w / 3.4f, h * 0.5f).coerceIn(26f, 76f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(t.timeText, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Light, maxLines = 1)
+                        if (t.amPm.isNotBlank()) {
+                            Text(
+                                t.amPm,
+                                fontSize = (big * 0.28f).sp,
+                                color = fg.copy(alpha = 0.8f),
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(start = 4.dp, bottom = (big * 0.16f).dp)
+                            )
+                        }
+                    }
+                    Text(t.dateText, fontSize = 13.sp, color = fg.copy(alpha = 0.82f), maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -308,43 +462,113 @@ private fun FlipClockWidget(t: SystemTelemetry) {
     }
 }
 
+private val romanNumerals = listOf("XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI")
+
+/**
+ * An analog clock in one of six faces: 0 classic, 1 minimal, 2 numbers, 3 roman, 4 dots, 5 bold.
+ * With a [zone] it shows the time of that place.
+ */
 @Composable
-private fun AnalogClockWidget() {
+internal fun AnalogFace(
+    variant: Int,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    zone: ZoneId? = null,
+    showSeconds: Boolean = true
+) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
-    // the shared clock only ticks once a minute, so the second hand keeps its own time
-    val now by produceState(initialValue = Calendar.getInstance()) {
-        while (true) {
-            value = Calendar.getInstance()
-            delay(1000)
-        }
-    }
-    Canvas(Modifier.fillMaxSize()) {
+    val now by rememberSecondTicker(zone)
+    Canvas(modifier) {
         val r = size.minDimension / 2f
         val c = Offset(size.width / 2f, size.height / 2f)
-        drawCircle(fg.copy(alpha = 0.10f), radius = r, center = c)
-        drawCircle(fg.copy(alpha = 0.35f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
-        for (i in 0 until 12) {
-            val ang = Math.toRadians(i * 30.0)
-            val inner = if (i % 3 == 0) 0.82f else 0.9f
-            drawLine(
-                color = fg.copy(alpha = if (i % 3 == 0) 0.9f else 0.5f),
-                start = Offset(c.x + (r * inner * cos(ang)).toFloat(), c.y + (r * inner * sin(ang)).toFloat()),
-                end = Offset(c.x + (r * 0.96f * cos(ang)).toFloat(), c.y + (r * 0.96f * sin(ang)).toFloat()),
-                strokeWidth = (if (i % 3 == 0) 2.5f else 1.5f).dp.toPx(),
-                cap = StrokeCap.Round
-            )
+        fun point(angleDeg: Double, radius: Float): Offset {
+            val a = Math.toRadians(angleDeg)
+            return Offset(c.x + (radius * cos(a)).toFloat(), c.y + (radius * sin(a)).toFloat())
         }
-        val h = now.get(Calendar.HOUR)
-        val m = now.get(Calendar.MINUTE)
-        val s = now.get(Calendar.SECOND)
-        val hAng = Math.toRadians((h + m / 60.0) * 30.0 - 90.0)
-        val mAng = Math.toRadians((m + s / 60.0) * 6.0 - 90.0)
-        val sAng = Math.toRadians(s * 6.0 - 90.0)
-        drawLine(fg, c, Offset(c.x + (r * 0.5f * cos(hAng)).toFloat(), c.y + (r * 0.5f * sin(hAng)).toFloat()), 4.dp.toPx(), StrokeCap.Round)
-        drawLine(fg, c, Offset(c.x + (r * 0.76f * cos(mAng)).toFloat(), c.y + (r * 0.76f * sin(mAng)).toFloat()), 2.5.dp.toPx(), StrokeCap.Round)
-        drawLine(accent, c, Offset(c.x + (r * 0.84f * cos(sAng)).toFloat(), c.y + (r * 0.84f * sin(sAng)).toFloat()), 1.2.dp.toPx(), StrokeCap.Round)
-        drawCircle(accent, radius = 3.dp.toPx(), center = c)
+
+        fun numerals(labels: List<String>, step: Int, sizeFactor: Float) {
+            val paint = Paint().apply {
+                isAntiAlias = true
+                color = fg.toArgb()
+                textAlign = Paint.Align.CENTER
+                textSize = r * sizeFactor
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            drawIntoCanvas { canvas ->
+                labels.forEachIndexed { i, label ->
+                    if (i % step == 0) {
+                        val p = point(i * 30.0 - 90.0, r * 0.76f)
+                        canvas.nativeCanvas.drawText(label, p.x, p.y - (paint.ascent() + paint.descent()) / 2f, paint)
+                    }
+                }
+            }
+        }
+
+        fun ticks(everyHour: Boolean, long: Float, short: Float) {
+            for (i in 0 until 12) {
+                val main = i % 3 == 0
+                if (!main && !everyHour) continue
+                val ang = i * 30.0 - 90.0
+                drawLine(
+                    color = fg.copy(alpha = if (main) 0.9f else 0.5f),
+                    start = point(ang, r * (if (main) long else short)),
+                    end = point(ang, r * 0.96f),
+                    strokeWidth = (if (main) 2.5f else 1.5f).dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        when (variant) {
+            1 -> drawCircle(fg.copy(alpha = 0.9f), radius = 2.5.dp.toPx(), center = point(-90.0, r * 0.9f))
+            2 -> {
+                drawCircle(fg.copy(alpha = 0.10f), radius = r, center = c)
+                numerals((0 until 12).map { if (it == 0) "12" else it.toString() }, 1, 0.2f)
+            }
+            3 -> {
+                drawCircle(fg.copy(alpha = 0.35f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
+                numerals(romanNumerals, 3, 0.2f)
+                for (i in 0 until 12) {
+                    if (i % 3 != 0) drawCircle(fg.copy(alpha = 0.55f), radius = 1.6.dp.toPx(), center = point(i * 30.0 - 90.0, r * 0.82f))
+                }
+            }
+            4 -> for (i in 0 until 12) {
+                val main = i % 3 == 0
+                drawCircle(
+                    if (main) accent else fg.copy(alpha = 0.6f),
+                    radius = (if (main) 3.4f else 2f).dp.toPx(),
+                    center = point(i * 30.0 - 90.0, r * 0.9f)
+                )
+            }
+            5 -> {
+                drawCircle(fg.copy(alpha = 0.14f), radius = r, center = c)
+                for (i in 0 until 4) {
+                    val ang = i * 90.0 - 90.0
+                    drawLine(fg, point(ang, r * 0.74f), point(ang, r * 0.92f), 5.dp.toPx(), StrokeCap.Round)
+                }
+            }
+            else -> {
+                drawCircle(fg.copy(alpha = 0.10f), radius = r, center = c)
+                drawCircle(fg.copy(alpha = 0.35f), radius = r, center = c, style = Stroke(1.5.dp.toPx()))
+                ticks(everyHour = true, long = 0.82f, short = 0.9f)
+            }
+        }
+
+        val h = now.hour % 12
+        val m = now.minute
+        val s = now.second
+        val bold = variant == 5
+        val hourLen = if (variant == 2 || variant == 3) 0.44f else 0.5f
+        val minuteLen = if (variant == 2 || variant == 3) 0.62f else 0.76f
+        drawLine(fg, c, point((h + m / 60.0) * 30.0 - 90.0, r * hourLen), (if (bold) 7f else 4f).dp.toPx(), StrokeCap.Round)
+        drawLine(
+            if (bold) accent else fg, c, point((m + s / 60.0) * 6.0 - 90.0, r * minuteLen),
+            (if (bold) 5f else 2.5f).dp.toPx(), StrokeCap.Round
+        )
+        if (showSeconds) {
+            drawLine(accent, c, point(s * 6.0 - 90.0, r * 0.84f), 1.2.dp.toPx(), StrokeCap.Round)
+        }
+        drawCircle(accent, radius = (if (bold) 4.5f else 3f).dp.toPx(), center = c)
     }
 }
 
@@ -389,28 +613,54 @@ private fun WordClockWidget(t: SystemTelemetry) {
     }
 }
 
+fun zoneCityName(zoneId: String): String = zoneId.substringAfterLast("/").replace("_", " ")
+
+private class ZoneRow(val zone: ZoneId, val city: String, val time: String, val day: String)
+
 @Composable
 private fun WorldClockWidget(t: SystemTelemetry, widget: WidgetInstance) {
     val fg = LocalContentColor.current
     val zones = widget.timeZoneIds.ifEmpty { listOf("America/New_York", "Europe/London", "Asia/Dubai", "Asia/Tokyo") }
-    val rows = remember(t.minutes, t.hours, zones) {
-        val fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+    val is24 = t.amPm.isBlank()
+    val rows = remember(t.minutes, t.hours, zones, is24) {
+        val fmt = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
         zones.mapNotNull { id ->
             runCatching {
-                val z = ZonedDateTime.now(ZoneId.of(id))
-                Triple(id.substringAfterLast("/").replace("_", " "), z.format(fmt), z.dayOfWeek.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault()))
+                val zone = ZoneId.of(id)
+                val z = ZonedDateTime.now(zone)
+                ZoneRow(zone, zoneCityName(id), z.format(fmt), z.dayOfWeek.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault()))
             }.getOrNull()
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val fit = ((maxHeight.value - 22f) / 30f).toInt().coerceAtLeast(1)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("World clock", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
-            rows.take(fit).forEach { (city, time, day) ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(city, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(day, fontSize = 11.sp, color = fg.copy(alpha = 0.6f), modifier = Modifier.padding(end = 8.dp))
-                    Text(time, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        val boxW = maxWidth
+        val boxH = maxHeight
+        if (widget.variant == 1) {
+            val count = rows.size.coerceAtMost(if (boxW > 280.dp) 4 else if (boxW > 190.dp) 3 else 2).coerceAtLeast(1)
+            val dial = minOf(boxH - 38.dp, (boxW - 12.dp) / count).coerceIn(34.dp, 110.dp)
+            Row(
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                rows.take(count).forEach { row ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        AnalogFace(0, Modifier.size(dial), zone = row.zone, showSeconds = false)
+                        Text(row.city, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).widthIn(max = dial + 10.dp))
+                        Text(row.time, fontSize = 10.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                    }
+                }
+            }
+        } else {
+            val fit = ((boxH.value - 22f) / 30f).toInt().coerceAtLeast(1)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("World clock", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
+                rows.take(fit).forEach { row ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(row.city, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(row.day, fontSize = 11.sp, color = fg.copy(alpha = 0.6f), modifier = Modifier.padding(end = 8.dp))
+                        Text(row.time, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
             }
         }
@@ -420,33 +670,136 @@ private fun WorldClockWidget(t: SystemTelemetry, widget: WidgetInstance) {
 // ---------------------------------------------------------------- calendar
 
 @Composable
-private fun DateWidget(t: SystemTelemetry) {
+private fun DateWidget(t: SystemTelemetry, variant: Int) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
+    val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val big = minOf(maxWidth.value * 0.45f, maxHeight.value * 0.5f).coerceIn(30f, 84f)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(t.dayOfWeek.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
-            Text(t.dayOfMonth.toString(), fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Light)
-            Text(t.monthName, fontSize = 13.sp, color = fg.copy(alpha = 0.8f), maxLines = 1)
+        val w = maxWidth.value
+        val h = maxHeight.value
+        when (variant) {
+            1 -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                Text(t.dayOfWeek, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${t.dayOfMonth} ${t.monthName}", fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(today.year.toString(), fontSize = 13.sp, color = fg.copy(alpha = 0.7f))
+            }
+            2 -> {
+                val start = today.minusDays((today.dayOfWeek.value - 1).toLong())
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        "${t.monthName} ${today.year}".uppercase(),
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    Row(Modifier.fillMaxWidth()) {
+                        for (i in 0 until 7) {
+                            val d = start.plusDays(i.toLong())
+                            val isToday = d == today
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                Text(
+                                    d.dayOfWeek.getDisplayName(JavaTextStyle.NARROW, Locale.getDefault()),
+                                    fontSize = 11.sp, color = fg.copy(alpha = 0.6f), maxLines = 1
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .size(minOf(w / 7f - 4f, 34f).coerceAtLeast(18f).dp)
+                                        .clip(CircleShape)
+                                        .background(if (isToday) accent else Color.Transparent)
+                                ) {
+                                    Text(
+                                        d.dayOfMonth.toString(),
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isToday) Color.Black else fg,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            3 -> {
+                val week = today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                    Text("DAY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent)
+                    Text(today.dayOfYear.toString(), fontSize = minOf(h * 0.36f, 56f).coerceAtLeast(26f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("of ${today.lengthOfYear()}  •  week $week", fontSize = 12.sp, color = fg.copy(alpha = 0.75f), maxLines = 1)
+                    ProgressLine(today.dayOfYear.toFloat() / today.lengthOfYear(), accent, Modifier.padding(top = 8.dp))
+                }
+            }
+            else -> {
+                val big = minOf(w * 0.45f, h * 0.5f).coerceIn(30f, 84f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(t.dayOfWeek.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                    Text(t.dayOfMonth.toString(), fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Light)
+                    Text(t.monthName, fontSize = 13.sp, color = fg.copy(alpha = 0.8f), maxLines = 1)
+                }
+            }
         }
     }
 }
 
+/** A thin rounded progress bar. */
 @Composable
-private fun MonthCalendarWidget(t: SystemTelemetry) {
+internal fun ProgressLine(fraction: Float, color: Color, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+    val track = LocalContentColor.current.copy(alpha = 0.16f)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .background(track)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(color)
+        )
+    }
+}
+
+@Composable
+private fun MonthCalendarWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainViewModel) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
+    val context = LocalContext.current
+    val mondayFirst = widget.optBool("monday")
+    val showEvents = widget.optBool("events")
     val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
     val month = remember(today) { YearMonth.from(today) }
-    val lead = month.atDay(1).dayOfWeek.value % 7 // Sunday first
-    val cells: List<Int?> = remember(month) {
+    val cells: List<Int?> = remember(month, mondayFirst) {
+        val first = month.atDay(1).dayOfWeek.value // Monday = 1
+        val lead = if (mondayFirst) first - 1 else first % 7
         val list = MutableList<Int?>(lead) { null }
         for (d in 1..month.lengthOfMonth()) list.add(d)
         while (list.size % 7 != 0) list.add(null)
         list
     }
-    Column(Modifier.fillMaxSize()) {
+    val eventDays by produceState(initialValue = emptySet<Int>(), month, showEvents, t.calendarPermission, t.hours) {
+        value = if (!showEvents || !t.calendarPermission) emptySet() else {
+            val zone = ZoneId.systemDefault()
+            val from = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val to = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            WidgetLiveData.loadEvents(context, from, to, 400)
+                .map { it.startDay() }
+                .filter { YearMonth.from(it) == month }
+                .map { it.dayOfMonth }
+                .toSet()
+        }
+    }
+    val headers = if (mondayFirst) listOf("M", "T", "W", "T", "F", "S", "S") else listOf("S", "M", "T", "W", "T", "F", "S")
+    Column(
+        Modifier
+            .fillMaxSize()
+            .clickable {
+                if (showEvents && !t.calendarPermission) vm.requestPermission("calendar") else vm.openCalendarApp()
+            }
+    ) {
         Text(
             "${today.month.getDisplayName(JavaTextStyle.FULL, Locale.getDefault())} ${today.year}".uppercase(),
             fontSize = 11.sp,
@@ -455,7 +808,7 @@ private fun MonthCalendarWidget(t: SystemTelemetry) {
             maxLines = 1
         )
         Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            listOf("S", "M", "T", "W", "T", "F", "S").forEach { d ->
+            headers.forEach { d ->
                 Text(d, fontSize = 10.sp, color = fg.copy(alpha = 0.55f), textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             }
         }
@@ -481,6 +834,15 @@ private fun MonthCalendarWidget(t: SystemTelemetry) {
                                 color = if (isToday) Color.Black else fg,
                                 maxLines = 1
                             )
+                            if (day in eventDays) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isToday) Color.Black else accent)
+                                )
+                            }
                         }
                     }
                 }
@@ -489,32 +851,81 @@ private fun MonthCalendarWidget(t: SystemTelemetry) {
     }
 }
 
+/** The day a countdown runs to. A yearly one moves on to its next anniversary once the day has passed. */
+fun WidgetInstance.countdownTarget(today: LocalDate): LocalDate {
+    val base = if (targetEpochDay > 0L) LocalDate.ofEpochDay(targetEpochDay) else LocalDate.of(today.year + 1, 1, 1)
+    if (!optBool("yearly") || !base.isBefore(today)) return base
+    val thisYear = base.withYear(today.year)
+    return if (thisYear.isBefore(today)) base.withYear(today.year + 1) else thisYear
+}
+
 @Composable
 private fun CountdownWidget(t: SystemTelemetry, widget: WidgetInstance) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
     val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
-    val target = if (widget.targetEpochDay > 0L) LocalDate.ofEpochDay(widget.targetEpochDay) else LocalDate.of(today.year + 1, 1, 1)
+    val target = widget.countdownTarget(today)
     val days = ChronoUnit.DAYS.between(today, target)
     val title = widget.title.ifBlank { if (widget.targetEpochDay > 0L) "the day" else "New Year" }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-        Text(kotlin.math.abs(days).toString(), fontSize = 46.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, color = accent)
-        Text(
-            when {
-                days == 0L -> "$title is today"
-                days > 0 -> "days until $title"
-                else -> "days since $title"
-            },
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            target.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())),
-            fontSize = 11.sp,
-            color = fg.copy(alpha = 0.65f)
-        )
+    val caption = when {
+        days == 0L -> "$title is today"
+        days > 0 -> "until $title"
+        else -> "since $title"
+    }
+    val dateLine = target.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
+    when (widget.variant) {
+        1 -> {
+            val parts = remember(t.minutes, t.hours, target) {
+                val at = target.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val minutes = abs(at - System.currentTimeMillis()) / 60_000L
+                Triple(minutes / 1440L, (minutes / 60L) % 24L, minutes % 60L)
+            }
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(parts.first to "days", parts.second to "hours", parts.third to "min").forEach { (value, unit) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(value.toString(), fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                            Text(unit, fontSize = 10.sp, color = fg.copy(alpha = 0.65f))
+                        }
+                    }
+                }
+                Text(caption, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+            }
+        }
+        2 -> {
+            val from = widget.opt("from").toLongOrNull()?.let { LocalDate.ofEpochDay(it) }
+                ?: if (widget.targetEpochDay > 0L) today else LocalDate.of(today.year, 1, 1)
+            val total = ChronoUnit.DAYS.between(from, target).coerceAtLeast(1L)
+            val done = ChronoUnit.DAYS.between(from, today).coerceIn(0L, total)
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val ring = minOf(maxHeight, maxWidth * 0.5f).coerceIn(56.dp, 120.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ring(done.toFloat() / total, accent, Modifier.size(ring), stroke = 8.dp) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(abs(days).toString(), fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("days", fontSize = 9.sp, color = fg.copy(alpha = 0.65f))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(caption, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+                    }
+                }
+            }
+        }
+        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            Text(abs(days).toString(), fontSize = 46.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, color = accent)
+            Text(
+                if (days == 0L) caption else "days $caption",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+        }
     }
 }
 
@@ -565,61 +976,108 @@ fun weatherIcon(code: Int): ImageVector = when (code) {
 }
 
 @Composable
-private fun WeatherSetup(vm: MainViewModel) {
-    val fg = LocalContentColor.current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable { vm.requestPermission("location") }
-    ) {
-        Icon(Icons.Rounded.LocationOn, null, tint = fg, modifier = Modifier.size(26.dp))
-        Text("Weather", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
-        Text("Tap to allow location", fontSize = 12.sp, color = fg.copy(alpha = 0.75f), textAlign = TextAlign.Center)
-    }
+internal fun WeatherSetup(vm: MainViewModel) {
+    WidgetHint(Icons.Rounded.LocationOn, "Weather", "Tap to allow location") { vm.requestPermission("location") }
 }
 
 @Composable
-private fun WeatherWidget(t: SystemTelemetry, vm: MainViewModel) {
+private fun WeatherWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainViewModel) {
     if (!t.weatherLoaded) {
         WeatherSetup(vm)
         return
     }
     val fg = LocalContentColor.current
+    val context = LocalContext.current
+    val f = widget.optBool("fahrenheit")
+    val extras by WidgetLiveData.weather.collectAsState()
+    if (widget.variant == 2) {
+        LaunchedEffect(t.hours, t.weatherTempC) { WidgetLiveData.refreshWeather(context) }
+    }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .clickable { vm.telemetryProvider.refreshWeatherAsync(force = true) }
+            .clickable {
+                vm.telemetryProvider.refreshWeatherAsync(force = true)
+                WidgetLiveData.refreshWeather(context, force = true)
+            }
     ) {
-        val showHourly = maxHeight > 118.dp && maxWidth > 200.dp && t.weatherHourly.isNotEmpty()
-        val hourCount = if (maxWidth > 300.dp) 6 else 5
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        t.weatherPlace.ifBlank { "My location" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text("${t.weatherTempC}°", fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(26.dp))
-                    Text(t.weatherCondition, fontSize = 12.sp, color = fg.copy(alpha = 0.85f), maxLines = 1)
-                    t.weatherDaily.firstOrNull()?.let {
-                        Text("H:${it.maxC}°  L:${it.minC}°", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+        val boxW = maxWidth
+        val boxH = maxHeight
+        when (widget.variant) {
+            1 -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(minOf(boxH * 0.3f, 44.dp)))
+                Text(tempText(t.weatherTempC, f), fontSize = 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                Text(t.weatherCondition, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOfNotNull(
+                        t.weatherDaily.firstOrNull()?.let { "H:${tempText(it.maxC, f)} L:${tempText(it.minC, f)}" },
+                        t.weatherPlace.takeIf { it.isNotBlank() }
+                    ).joinToString("  •  "),
+                    fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            2 -> {
+                val count = ((boxW.value) / 46f).toInt().coerceIn(3, 8)
+                val showRain = boxH > 120.dp
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(20.dp))
+                        Text(
+                            "  ${tempText(t.weatherTempC, f)}  ${t.weatherCondition}",
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(t.weatherPlace, fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (extras.hourly.isEmpty()) {
+                        Text("Loading the next hours…", fontSize = 12.sp, color = fg.copy(alpha = 0.7f))
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            extras.hourly.take(count).forEach { hour ->
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(hour.label, fontSize = 10.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                                    Icon(weatherIcon(hour.code), null, tint = fg, modifier = Modifier.padding(vertical = 3.dp).size(18.dp))
+                                    Text(tempText(hour.tempC, f), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                    if (showRain) {
+                                        Text("${hour.rainPercent}%", fontSize = 9.sp, color = LocalWidgetAccent.current, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if (showHourly) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    t.weatherHourly.take(hourCount).forEach { (label, temp) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(label, fontSize = 10.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
-                            Text("$temp°", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            else -> {
+                val showHourly = boxH > 118.dp && boxW > 200.dp && t.weatherHourly.isNotEmpty()
+                val hourCount = if (boxW > 300.dp) 6 else 5
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                t.weatherPlace.ifBlank { "My location" },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(tempText(t.weatherTempC, f), fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(26.dp))
+                            Text(t.weatherCondition, fontSize = 12.sp, color = fg.copy(alpha = 0.85f), maxLines = 1)
+                            t.weatherDaily.firstOrNull()?.let {
+                                Text("H:${tempText(it.maxC, f)}  L:${tempText(it.minC, f)}", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                            }
+                        }
+                    }
+                    if (showHourly) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            t.weatherHourly.take(hourCount).forEach { (label, temp) ->
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(label, fontSize = 10.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                                    Text(tempText(temp, f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
                         }
                     }
                 }
@@ -629,13 +1087,14 @@ private fun WeatherWidget(t: SystemTelemetry, vm: MainViewModel) {
 }
 
 @Composable
-private fun WeatherWeekWidget(t: SystemTelemetry, vm: MainViewModel) {
+private fun WeatherWeekWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainViewModel) {
     if (!t.weatherLoaded) {
         WeatherSetup(vm)
         return
     }
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
+    val f = widget.optBool("fahrenheit")
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fit = ((maxHeight.value - 30f) / 27f).toInt().coerceIn(1, 7)
         val days = t.weatherDaily.take(fit)
@@ -645,7 +1104,7 @@ private fun WeatherWeekWidget(t: SystemTelemetry, vm: MainViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(18.dp))
                 Text(
-                    "  ${t.weatherTempC}°  ${t.weatherCondition}  •  ${t.weatherPlace}",
+                    "  ${tempText(t.weatherTempC, f)}  ${t.weatherCondition}  •  ${t.weatherPlace}",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -656,7 +1115,7 @@ private fun WeatherWeekWidget(t: SystemTelemetry, vm: MainViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(d.label, fontSize = 13.sp, modifier = Modifier.width(46.dp), maxLines = 1)
                     Icon(weatherIcon(d.code), null, tint = fg.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
-                    Text("${d.minC}°", fontSize = 12.sp, color = fg.copy(alpha = 0.65f), textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                    Text(tempText(d.minC, f), fontSize = 12.sp, color = fg.copy(alpha = 0.65f), textAlign = TextAlign.End, modifier = Modifier.width(36.dp), maxLines = 1)
                     Box(
                         Modifier
                             .weight(1f)
@@ -679,7 +1138,7 @@ private fun WeatherWeekWidget(t: SystemTelemetry, vm: MainViewModel) {
                             if (1f - end > 0.001f) Spacer(Modifier.weight(1f - end))
                         }
                     }
-                    Text("${d.maxC}°", fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(30.dp))
+                    Text(tempText(d.maxC, f), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(34.dp), maxLines = 1)
                 }
             }
         }
@@ -689,7 +1148,7 @@ private fun WeatherWeekWidget(t: SystemTelemetry, vm: MainViewModel) {
 // ------------------------------------------------------------ rings & bars
 
 @Composable
-private fun Ring(
+internal fun Ring(
     fraction: Float,
     color: Color,
     modifier: Modifier = Modifier,
@@ -710,141 +1169,247 @@ private fun Ring(
 }
 
 @Composable
-private fun BatteryWidget(t: SystemTelemetry, vm: MainViewModel) {
+private fun BatteryWidget(t: SystemTelemetry, variant: Int, vm: MainViewModel) {
     val fg = LocalContentColor.current
     val phoneColor = if (t.batteryPercent <= 20 && !t.isCharging) Color(0xFFFF453A) else Color(0xFF34C759)
     val btPercent = t.bluetoothBatteryPercent
+    val state = if (t.isCharging) "Charging" else "On battery"
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val ring = minOf(maxHeight - 22.dp, (maxWidth - 24.dp) / 2).coerceIn(44.dp, 96.dp)
-        Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Ring(t.batteryPercent / 100f, phoneColor, Modifier.size(ring)) {
-                    Icon(
-                        if (t.isCharging) Icons.Rounded.FlashOn else Icons.Rounded.PhoneAndroid,
-                        null,
-                        tint = fg,
-                        modifier = Modifier.size(ring * 0.36f)
-                    )
+        val boxW = maxWidth
+        val boxH = maxHeight
+        when (variant) {
+            1 -> {
+                val ring = minOf(boxH, boxW).coerceIn(48.dp, 150.dp)
+                Ring(t.batteryPercent / 100f, phoneColor, Modifier.size(ring), stroke = 9.dp) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${t.batteryPercent}%", fontSize = (ring.value * 0.22f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        if (ring > 90.dp) Text(state, fontSize = 10.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                    }
                 }
-                Text("${t.batteryPercent}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 3.dp))
             }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { vm.requestPermission("bluetooth") }
-            ) {
-                Ring((btPercent ?: 0) / 100f, Color(0xFF0A84FF), Modifier.size(ring)) {
-                    Icon(Icons.Rounded.Headphones, null, tint = fg.copy(alpha = if (btPercent == null) 0.4f else 1f), modifier = Modifier.size(ring * 0.36f))
+            2 -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (t.isCharging) Icons.Rounded.FlashOn else Icons.Rounded.PhoneAndroid, null, tint = fg, modifier = Modifier.size(18.dp))
+                    Text("  Battery", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text("${t.batteryPercent}%", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
-                Text(
-                    when {
-                        btPercent != null -> "$btPercent%"
-                        t.bluetoothDeviceName.isNotBlank() -> t.bluetoothDeviceName
-                        else -> "No device"
-                    },
-                    fontSize = if (btPercent != null) 14.sp else 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = fg.copy(alpha = if (btPercent == null) 0.6f else 1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
+                ProgressLine(t.batteryPercent / 100f, phoneColor, Modifier.padding(top = 8.dp), height = 12.dp)
+                Text(state, fontSize = 11.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.padding(top = 6.dp), maxLines = 1)
+                if (btPercent != null && boxH > 110.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                        Icon(Icons.Rounded.Headphones, null, tint = fg, modifier = Modifier.size(16.dp))
+                        Text("  ${t.bluetoothDeviceName.ifBlank { "Earbuds" }}", fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$btPercent%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    ProgressLine(btPercent / 100f, Color(0xFF0A84FF), Modifier.padding(top = 5.dp))
+                }
+            }
+            3 -> {
+                val big = minOf(boxW.value / 2.6f, boxH.value * 0.55f).coerceIn(28f, 96f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(t.batteryPercent.toString(), fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Bold, color = phoneColor, maxLines = 1)
+                        Text("%", fontSize = (big * 0.4f).sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = (big * 0.14f).dp))
+                    }
+                    Text(state, fontSize = 12.sp, color = fg.copy(alpha = 0.75f), maxLines = 1)
+                }
+            }
+            else -> {
+                val ring = minOf(boxH - 22.dp, (boxW - 24.dp) / 2).coerceIn(44.dp, 96.dp)
+                Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Ring(t.batteryPercent / 100f, phoneColor, Modifier.size(ring)) {
+                            Icon(
+                                if (t.isCharging) Icons.Rounded.FlashOn else Icons.Rounded.PhoneAndroid,
+                                null,
+                                tint = fg,
+                                modifier = Modifier.size(ring * 0.36f)
+                            )
+                        }
+                        Text("${t.batteryPercent}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 3.dp))
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { vm.requestPermission("bluetooth") }
+                    ) {
+                        Ring((btPercent ?: 0) / 100f, Color(0xFF0A84FF), Modifier.size(ring)) {
+                            Icon(Icons.Rounded.Headphones, null, tint = fg.copy(alpha = if (btPercent == null) 0.4f else 1f), modifier = Modifier.size(ring * 0.36f))
+                        }
+                        Text(
+                            when {
+                                btPercent != null -> "$btPercent%"
+                                t.bluetoothDeviceName.isNotBlank() -> t.bluetoothDeviceName
+                                else -> "No device"
+                            },
+                            fontSize = if (btPercent != null) 14.sp else 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg.copy(alpha = if (btPercent == null) 0.6f else 1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+/** 0 = steps are being counted, 1 = the permission is missing, 2 = the phone has no step sensor. */
 @Composable
-private fun StepsWidget(t: SystemTelemetry, vm: MainViewModel) {
+internal fun rememberStepSource(): Int {
+    val context = LocalContext.current
+    fun check(): Int {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        return when {
+            sm?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) == null -> 2
+            context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED -> 1
+            else -> 0
+        }
+    }
+    val source by produceState(initialValue = check()) {
+        while (value == 1) {
+            delay(3000)
+            value = check()
+        }
+    }
+    return source
+}
+
+/** Shows why there are no steps, or returns true when real steps can be drawn. */
+@Composable
+internal fun stepsAvailable(vm: MainViewModel): Boolean {
+    return when (rememberStepSource()) {
+        1 -> {
+            WidgetHint(Icons.Rounded.DirectionsWalk, "Steps", "Tap to allow step counting") { vm.requestPermission("steps") }
+            false
+        }
+        2 -> {
+            WidgetHint(Icons.Rounded.DirectionsWalk, "Steps", "This phone has no step sensor")
+            false
+        }
+        else -> true
+    }
+}
+
+@Composable
+private fun StepsWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainViewModel) {
+    if (!stepsAvailable(vm)) return
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .clickable { vm.requestPermission("steps") },
-        contentAlignment = Alignment.Center
-    ) {
-        val ring = minOf(maxHeight, maxWidth * 0.5f).coerceIn(56.dp, 120.dp)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Ring(t.stepsToday.toFloat() / t.stepGoal.coerceAtLeast(1), accent, Modifier.size(ring), stroke = 9.dp) {
-                Icon(Icons.Rounded.DirectionsWalk, null, tint = fg, modifier = Modifier.size(ring * 0.36f))
+    val goal = widget.optInt("goal", t.stepGoal).coerceAtLeast(1)
+    val fraction = t.stepsToday.toFloat() / goal
+    val km = t.stepsToday * 0.000762
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val boxW = maxWidth
+        val boxH = maxHeight
+        when (widget.variant) {
+            1 -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.DirectionsWalk, null, tint = accent, modifier = Modifier.size(20.dp))
+                    Text("  Steps", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${(fraction * 100).toInt().coerceAtMost(999)}%", fontSize = 12.sp, color = fg.copy(alpha = 0.7f))
+                }
+                Text("%,d".format(t.stepsToday), fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                ProgressLine(fraction, accent, Modifier.padding(top = 4.dp), height = 9.dp)
+                Text("Goal %,d  •  about %.1f km".format(goal, km), fontSize = 11.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.padding(top = 5.dp), maxLines = 1)
             }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("%,d".format(t.stepsToday), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text("of %,d steps".format(t.stepGoal), fontSize = 12.sp, color = fg.copy(alpha = 0.7f))
+            2 -> {
+                val big = minOf(boxW.value / 3.6f, boxH.value * 0.45f).coerceIn(26f, 72f)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("%,d".format(t.stepsToday), fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                    Text("steps today", fontSize = 13.sp, maxLines = 1)
+                    Text("about %.1f km".format(km), fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                }
+            }
+            else -> {
+                val ring = minOf(boxH, boxW * 0.5f).coerceIn(56.dp, 120.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ring(fraction, accent, Modifier.size(ring), stroke = 9.dp) {
+                        Icon(Icons.Rounded.DirectionsWalk, null, tint = fg, modifier = Modifier.size(ring * 0.36f))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("%,d".format(t.stepsToday), fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("of %,d steps".format(goal), fontSize = 12.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun NowPlayingWidget(vm: MainViewModel) {
+private fun NowPlayingWidget(variant: Int, vm: MainViewModel) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
     val media by vm.mediaState.collectAsState()
     val connected by OmniNotificationListenerService.connected.collectAsState()
     if (!connected) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable { vm.requestPermission("notification_access") }
-        ) {
-            Icon(Icons.Rounded.MusicNote, null, tint = fg, modifier = Modifier.size(26.dp))
-            Text("Now playing", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("Tap to allow notification access", fontSize = 12.sp, color = fg.copy(alpha = 0.75f), textAlign = TextAlign.Center)
-        }
+        WidgetHint(Icons.Rounded.MusicNote, "Now playing", "Tap to allow notification access") { vm.requestPermission("notification_access") }
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val art = minOf(maxHeight, 84.dp)
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxSize()) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(art)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.copy(alpha = 0.25f))
-                    .clickable { media.packageName?.let { vm.launchPackage(it) } }
-            ) {
-                val artwork = media.artwork
-                if (artwork != null) {
-                    Image(artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Icon(Icons.Rounded.MusicNote, null, tint = fg, modifier = Modifier.size(art * 0.45f))
+        val boxW = maxWidth
+        val boxH = maxHeight
+        if (variant == 1) {
+            val art = minOf(boxH - 74.dp, boxW).coerceIn(40.dp, 220.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.fillMaxSize()) {
+                if (boxH > 150.dp) {
+                    MediaArt(media, accent, fg, art) { media.packageName?.let { vm.launchPackage(it) } }
                 }
+                Text(media.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                Text(
+                    media.artist.ifBlank { if (media.hasSession) "" else "Start music in any app" },
+                    fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                MediaButtons(media.isPlaying, fg)
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(media.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(media.artist.ifBlank { if (media.hasSession) "" else "Start music in any app" }, fontSize = 12.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (media.durationMs > 0L) {
-                    Box(
-                        Modifier
-                            .padding(top = 6.dp)
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(fg.copy(alpha = 0.18f))
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth((media.positionMs.toFloat() / media.durationMs).coerceIn(0f, 1f))
-                                .fillMaxHeight()
-                                .background(accent)
-                        )
+        } else {
+            val art = minOf(boxH, 84.dp)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxSize()) {
+                MediaArt(media, accent, fg, art) { media.packageName?.let { vm.launchPackage(it) } }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(media.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(media.artist.ifBlank { if (media.hasSession) "" else "Start music in any app" }, fontSize = 12.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (media.durationMs > 0L) {
+                        ProgressLine(media.positionMs.toFloat() / media.durationMs, accent, Modifier.padding(top = 6.dp), height = 3.dp)
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    MediaButton(Icons.Rounded.SkipPrevious, fg) { OmniNotificationListenerService.skipPrevious() }
-                    MediaButton(if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, fg, big = true) {
-                        OmniNotificationListenerService.togglePlayPause()
-                    }
-                    MediaButton(Icons.Rounded.SkipNext, fg) { OmniNotificationListenerService.skipNext() }
+                    MediaButtons(media.isPlaying, fg)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MediaArt(media: MediaPlaybackState, accent: Color, fg: Color, size: Dp, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = 0.25f))
+            .clickable(onClick = onClick)
+    ) {
+        val artwork = media.artwork
+        if (artwork != null) {
+            Image(artwork, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Icon(Icons.Rounded.MusicNote, null, tint = fg, modifier = Modifier.size(size * 0.45f))
+        }
+    }
+}
+
+@Composable
+private fun MediaButtons(isPlaying: Boolean, fg: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+        MediaButton(Icons.Rounded.SkipPrevious, fg) { OmniNotificationListenerService.skipPrevious() }
+        MediaButton(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, fg, big = true) {
+            OmniNotificationListenerService.togglePlayPause()
+        }
+        MediaButton(Icons.Rounded.SkipNext, fg) { OmniNotificationListenerService.skipNext() }
     }
 }
 
@@ -860,7 +1425,7 @@ private fun MediaButton(icon: ImageVector, tint: Color, big: Boolean = false, on
 }
 
 @Composable
-private fun BoxScope.PhotoWidget(widget: WidgetInstance, onPick: () -> Unit) {
+private fun BoxScope.PhotoWidget(widget: WidgetInstance, t: SystemTelemetry, onPick: () -> Unit) {
     val uris = widget.photoUris
     if (uris.isEmpty()) {
         Column(
@@ -876,32 +1441,50 @@ private fun BoxScope.PhotoWidget(widget: WidgetInstance, onPick: () -> Unit) {
         }
         return
     }
+    val seconds = widget.optInt("interval", 7).coerceIn(2, 3600)
+    val shuffle = widget.optBool("shuffle")
+    val fit = widget.optBool("fit")
+    val overlay = widget.opt("overlay", "caption")
     var index by remember(uris) { mutableIntStateOf(0) }
-    LaunchedEffect(uris) {
+    LaunchedEffect(uris, seconds, shuffle) {
         while (uris.size > 1) {
-            delay(7000)
-            index = (index + 1) % uris.size
+            delay(seconds * 1000L)
+            index = if (shuffle) {
+                var next = (0 until uris.size).random()
+                if (next == index) next = (next + 1) % uris.size
+                next
+            } else (index + 1) % uris.size
         }
     }
     Crossfade(targetState = index, animationSpec = tween(900), label = "photo") { i ->
         AsyncImage(
             model = uris[i.coerceIn(0, uris.lastIndex)],
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(enabled = uris.size > 1) { index = (index + 1) % uris.size }
         )
     }
-    if (widget.text.isNotBlank()) {
+    val showTime = overlay == "time" || overlay == "both"
+    val showDate = overlay == "date" || overlay == "both"
+    val caption = if (overlay == "caption") widget.text else ""
+    if (showTime || showDate || caption.isNotBlank()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))))
-        Text(
-            widget.text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            modifier = Modifier
+        Column(
+            Modifier
                 .align(Alignment.BottomStart)
                 .padding(12.dp)
-        )
+        ) {
+            if (showTime) {
+                Text(
+                    listOf(t.timeText, t.amPm).filter { it.isNotBlank() }.joinToString(" "),
+                    fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                )
+            }
+            if (showDate) Text("${t.dayOfWeek}, ${t.dayOfMonth} ${t.monthName}", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            if (caption.isNotBlank()) Text(caption, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -913,22 +1496,7 @@ private fun MeterRow(label: String, percent: Int, summary: String, color: Color)
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text(summary, fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
         }
-        Box(
-            Modifier
-                .padding(top = 4.dp)
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(CircleShape)
-                .background(fg.copy(alpha = 0.16f))
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(color)
-            )
-        }
+        ProgressLine(percent / 100f, color, Modifier.padding(top = 4.dp), height = 7.dp)
     }
 }
 
@@ -973,18 +1541,33 @@ fun TextEntryDialog(
     )
 }
 
+/** "Today", "Tomorrow" or a short date for a task's due day. */
+fun dueLabel(dueEpochDay: Long, today: LocalDate = LocalDate.now()): String {
+    val diff = dueEpochDay - today.toEpochDay()
+    return when {
+        diff == 0L -> "Today"
+        diff == 1L -> "Tomorrow"
+        diff == -1L -> "Yesterday"
+        else -> LocalDate.ofEpochDay(dueEpochDay).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+    }
+}
+
 @Composable
-private fun TodoWidget(vm: MainViewModel) {
+private fun TodoWidget(widget: WidgetInstance, vm: MainViewModel) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
     val settings by vm.settings.collectAsState()
     var adding by remember { mutableStateOf(false) }
+    val hideDone = widget.optBool("hideDone")
+    val todayDay = LocalDate.now().toEpochDay()
     val items = settings.todoItems
+    val shown = items.filter { !hideDone || !it.done }
+        .sortedWith(compareBy({ it.done }, { if (it.dueEpochDay > 0L) it.dueEpochDay else Long.MAX_VALUE }))
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fit = ((maxHeight.value - 30f) / 28f).toInt().coerceAtLeast(1)
         Column(Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("To-do", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.weight(1f))
+                Text(widget.title.ifBlank { "To-do" }, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text("${items.count { !it.done }} left", fontSize = 11.sp, color = fg.copy(alpha = 0.6f))
                 Box(
                     contentAlignment = Alignment.Center,
@@ -996,10 +1579,13 @@ private fun TodoWidget(vm: MainViewModel) {
                         .clickable { adding = true }
                 ) { Icon(Icons.Rounded.Add, "Add", tint = fg, modifier = Modifier.size(18.dp)) }
             }
-            if (items.isEmpty()) {
-                Text("Nothing to do. Tap + to add.", fontSize = 12.sp, color = fg.copy(alpha = 0.65f), modifier = Modifier.padding(top = 8.dp))
+            if (shown.isEmpty()) {
+                Text(
+                    if (items.isEmpty()) "Nothing to do. Tap + to add." else "All done.",
+                    fontSize = 12.sp, color = fg.copy(alpha = 0.65f), modifier = Modifier.padding(top = 8.dp)
+                )
             }
-            items.sortedBy { it.done }.take(fit).forEach { item ->
+            shown.take(fit).forEach { item ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -1028,6 +1614,16 @@ private fun TodoWidget(vm: MainViewModel) {
                             .weight(1f)
                             .padding(start = 8.dp)
                     )
+                    if (item.dueEpochDay > 0L && !item.done) {
+                        Text(
+                            dueLabel(item.dueEpochDay),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (item.dueEpochDay < todayDay) Color(0xFFFF6B6B) else fg.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
                     if (item.done) {
                         Icon(
                             Icons.Rounded.Close,
@@ -1053,13 +1649,14 @@ private fun TodoWidget(vm: MainViewModel) {
 }
 
 @Composable
-private fun NoteWidget(widget: WidgetInstance, vm: MainViewModel) {
+private fun NoteWidget(widget: WidgetInstance, timedActive: Boolean, openEditor: () -> Unit, onSave: (String) -> Unit) {
     val fg = LocalContentColor.current
     var editing by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
-            .clickable { editing = true }
+            // a timed design keeps its own text, which is changed in the editor
+            .clickable { if (timedActive) openEditor() else editing = true }
     ) {
         Text(widget.title.ifBlank { "Note" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LocalWidgetAccent.current)
         Text(
@@ -1073,7 +1670,7 @@ private fun NoteWidget(widget: WidgetInstance, vm: MainViewModel) {
     }
     if (editing) {
         TextEntryDialog("Note", widget.text, singleLine = false, onDismiss = { editing = false }) {
-            vm.updateWidget(widget.copy(text = it))
+            onSave(it)
             editing = false
         }
     }
@@ -1082,23 +1679,41 @@ private fun NoteWidget(widget: WidgetInstance, vm: MainViewModel) {
 private val builtInQuotes = listOf(
     "The best way out is always through." to "Robert Frost",
     "Well begun is half done." to "Aristotle",
-    "Simplicity is the ultimate sophistication." to "Leonardo da Vinci",
-    "What we think, we become." to "Buddha",
-    "It always seems impossible until it is done." to "Nelson Mandela",
-    "Action is the foundational key to all success." to "Pablo Picasso",
     "The journey of a thousand miles begins with one step." to "Lao Tzu",
-    "Whatever you are, be a good one." to "Abraham Lincoln",
-    "Little by little, one travels far." to "J. R. R. Tolkien",
-    "Dream big. Start small. Act now." to "Robin Sharma",
-    "Stay hungry, stay foolish." to "Stewart Brand",
-    "He who has a why can bear almost any how." to "Friedrich Nietzsche"
+    "It does not matter how slowly you go as long as you do not stop." to "Confucius",
+    "Waste no more time arguing about what a good man should be. Be one." to "Marcus Aurelius",
+    "While we wait for life, life passes." to "Seneca",
+    "He who has a why to live can bear almost any how." to "Friedrich Nietzsche",
+    "Lost time is never found again." to "Benjamin Franklin",
+    "Well done is better than well said." to "Benjamin Franklin",
+    "Energy and persistence conquer all things." to "Benjamin Franklin",
+    "Little strokes fell great oaks." to "Benjamin Franklin",
+    "Our life is frittered away by detail. Simplify, simplify." to "Henry David Thoreau",
+    "Do what you can, with what you have, where you are." to "Theodore Roosevelt",
+    "The only way to have a friend is to be one." to "Ralph Waldo Emerson",
+    "Nothing great was ever achieved without enthusiasm." to "Ralph Waldo Emerson",
+    "To thine own self be true." to "William Shakespeare",
+    "Fortune favours the bold." to "Virgil",
+    "Patience is bitter, but its fruit is sweet." to "Jean-Jacques Rousseau",
+    "No act of kindness, no matter how small, is ever wasted." to "Aesop",
+    "Begin, be bold, and venture to be wise." to "Horace",
+    "The harder the conflict, the more glorious the triumph." to "Thomas Paine",
+    "A smooth sea never made a skilled sailor." to "Proverb",
+    "Fall seven times, stand up eight." to "Proverb"
 )
 
 @Composable
 private fun QuoteWidget(t: SystemTelemetry, widget: WidgetInstance) {
     val fg = LocalContentColor.current
-    val (text, author) = if (widget.text.isNotBlank()) widget.text to widget.title
-    else builtInQuotes[(t.dayOfMonth + t.monthName.length) % builtInQuotes.size]
+    val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
+    val turn = today.dayOfYear + if (widget.opt("every") == "hour") t.hours else 0
+    // several lines of your own text rotate like the built-in quotes do
+    val own = widget.text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val (text, author) = when {
+        own.size > 1 -> own[turn % own.size] to widget.title
+        own.size == 1 -> own[0] to widget.title
+        else -> builtInQuotes[turn % builtInQuotes.size]
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         Icon(Icons.Rounded.FormatQuote, null, tint = LocalWidgetAccent.current, modifier = Modifier.size(22.dp))
         Text(text, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, fontStyle = FontStyle.Italic, overflow = TextOverflow.Ellipsis)

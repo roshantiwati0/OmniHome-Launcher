@@ -635,9 +635,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setGridSize(mode: HomeMode, columns: Int, rows: Int) =
         updateLayout(mode) { layout, _ -> layout.reflowed(columns.coerceIn(3, 8), rows.coerceIn(4, 10)) }
 
-    fun setDockColumns(mode: HomeMode, columns: Int) = updateLayout(mode) { layout, _ ->
+    fun setDockColumns(mode: HomeMode, columns: Int) = updateLayout(mode) { layout, s ->
         val c = columns.coerceIn(3, 7)
-        val dock = layout.dockItems.take(c).mapIndexed { i, it -> it.copy(col = i.toFloat()) }
+        // the Nova dock can have several pages; its slots are numbered through all of them
+        val keep = if (mode == HomeMode.GRID) c * s.novaConfig.dockPages.coerceIn(1, 3) else c
+        val dock = layout.dockItems.take(keep).mapIndexed { i, it -> it.copy(col = i.toFloat()) }
         layout.copy(dockColumns = c, items = layout.items.filter { it.page != DOCK_PAGE } + dock)
     }
 
