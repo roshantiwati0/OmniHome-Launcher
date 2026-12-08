@@ -5,6 +5,14 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The release build passes these in; a plain local build keeps the defaults.
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "1.0.0"
+
+// Every APK must be signed with the same key, or phones refuse it as an update.
+// The key never lives in the repository: its location and passwords come from the environment.
+val signingStoreFile: String? = System.getenv("OMNI_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.omnihome.launcher"
     compileSdk = 36
@@ -13,15 +21,34 @@ android {
         applicationId = "com.omnihome.launcher"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+        ndk {
+            // phones only: leaves the emulator-only code out of the download
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    signingConfigs {
+        signingStoreFile?.let { path ->
+            create("omni") {
+                storeFile = file(path)
+                storePassword = System.getenv("OMNI_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OMNI_KEY_ALIAS")
+                keyPassword = System.getenv("OMNI_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (signingStoreFile != null) signingConfig = signingConfigs.getByName("omni")
+        }
         release {
+            if (signingStoreFile != null) signingConfig = signingConfigs.getByName("omni")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -47,6 +74,13 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        // compressed inside the APK: a third of the download size, which matters for updates
+        dex {
+            useLegacyPackaging = true
+        }
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 }

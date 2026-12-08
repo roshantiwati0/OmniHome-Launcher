@@ -1,5 +1,9 @@
 name: Build & Release APK
 
+# Every push to main becomes a new version that installed apps pick up by themselves:
+# the APK is signed with the project's own key, gets the next version number, and is
+# published with update.json, the small file the app reads to learn about it.
+
 on:
   push:
     branches: [ main ]
@@ -8,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -15,6 +23,20 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Version number and signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "::error::The signing key is not set (repository secret SIGNING_KEYSTORE_BASE64). Without it phones would refuse this build as an update."
+            exit 1
+          fi
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/omnihome.jks"
+          echo "OMNI_KEYSTORE_FILE=$RUNNER_TEMP/omnihome.jks" >> "$GITHUB_ENV"
+          # starts above every version that was ever handed out, and only goes up
+          echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=1.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -32,29 +54,48 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build signed APK
+        env:
+          OMNI_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          OMNI_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          OMNI_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: gradle assembleRelease -PappVersionCode="$VERSION_CODE" -PappVersionName="$VERSION_NAME" --stacktrace
 
-      - name: Prepare APK artifact
+      - name: Prepare APK and update.json
         run: |
           mkdir -p release-apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-apk/OmniHome-Launcher.apk
+          cp app/build/outputs/apk/release/app-release.apk release-apk/OmniHome-Launcher.apk
+          rm -f "$RUNNER_TEMP/omnihome.jks"
+          # the commit message is what people read under "What is new"
+          NOTES="$(git log -1 --pretty=%B)"
+          jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg notes "$NOTES" \
+            --arg apkUrl "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION_NAME}/OmniHome-Launcher.apk" \
+            --arg sha256 "$(sha256sum release-apk/OmniHome-Launcher.apk | cut -d' ' -f1)" \
+            --argjson sizeBytes "$(stat -c %s release-apk/OmniHome-Launcher.apk)" \
+            '{versionCode: $versionCode, versionName: $versionName, notes: $notes, apkUrl: $apkUrl, sha256: $sha256, sizeBytes: $sizeBytes}' \
+            > release-apk/update.json
+          cat release-apk/update.json
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: OmniHome-Launcher-APK
-          path: release-apk/OmniHome-Launcher.apk
+          path: release-apk/
 
-      - name: Create or Update GitHub Release
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: OmniHome Launcher v1.0.0
+          tag_name: v${{ env.VERSION_NAME }}
+          name: OmniHome ${{ env.VERSION_NAME }}
           body: |
-            ## OmniHome — All-in-One Android Super Launcher
-
-            Download **OmniHome-Launcher.apk** below and install it directly on your Android device (Android 10+ / API 29+, target SDK 36).
-          files: release-apk/OmniHome-Launcher.apk
+            Install **OmniHome-Launcher.apk** on Android 10 or newer.
+            Phones that already have OmniHome get this version by themselves.
+          generate_release_notes: true
+          files: |
+            release-apk/OmniHome-Launcher.apk
+            release-apk/update.json
           prerelease: false
           make_latest: true

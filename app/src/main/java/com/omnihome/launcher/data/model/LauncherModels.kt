@@ -1,22 +1,22 @@
 package com.omnihome.launcher.data.model
 
-import android.graphics.drawable.Drawable
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.serialization.Serializable
 
 @Serializable
 enum class HomeMode(val title: String, val subtitle: String) {
-    GRID("Grid Mode", "Nova-style customizable grid, subgrid & multi-dock"),
-    SMART("Smart Mode", "Smart Launcher auto-categories, search & pop-ups"),
-    WAVE("Wave Mode", "Niagara one-handed A-Z wave & inline replies"),
-    IOS("iOS Mode", "iPhone pages, App Library, jiggle & Dynamic Island")
+    GRID("Nova", "Desktop grid, dock, app drawer, folders, drag & drop, gestures"),
+    SMART("Smart Launcher", "Clean home, app page sorted by category, smart search"),
+    WAVE("Niagara", "One-hand favourites list, A-Z wave, inline notifications"),
+    IOS("iOS", "iPhone pages, App Library, Spotlight, jiggle mode, Control Center")
 }
 
 @Serializable
 enum class ThemeStyle(val title: String) {
-    IOS_GLASS("iOS Frosted Glass"),
-    AMOLED_DARK("AMOLED Pure Black"),
+    IOS_GLASS("Frosted Glass"),
+    AMOLED_DARK("AMOLED Black"),
     MINIMAL_MATTE("Minimal Matte"),
-    MATERIAL_YOU("Wallpaper Adaptive")
+    MATERIAL_YOU("Wallpaper Colors")
 }
 
 @Serializable
@@ -25,144 +25,245 @@ enum class IconShape(val title: String) {
     CIRCLE("Circle"),
     TEARDROP("Teardrop"),
     ROUNDED("Rounded Square"),
-    SQUARE("Sharp Square")
+    SQUARE("Square")
 }
 
 @Serializable
 enum class DrawerStyle(val title: String) {
-    VERTICAL("Vertical Grid"),
-    HORIZONTAL("Paged Grid"),
-    LIST("Alphabetical List"),
-    CATEGORIES("Smart Categories")
+    VERTICAL("Vertical"),
+    HORIZONTAL("Horizontal"),
+    LIST("List"),
+    CATEGORIES("Categories")
 }
 
 @Serializable
 enum class FolderStyle(val title: String) {
     GRID("Grid"),
-    STACK("Stacked Cards"),
-    FAN("Fan Arc"),
-    IOS_BLUR("iOS Blur Folder")
+    STACK("Stack"),
+    FAN("Fan"),
+    IOS_BLUR("iOS")
 }
 
 @Serializable
 enum class BadgeStyle(val title: String) {
-    NUMERIC("Numeric Count"),
-    DOT("Minimal Dot"),
-    NONE("Hidden")
+    NUMERIC("Number"),
+    DOT("Dot"),
+    NONE("Off")
 }
 
 @Serializable
 enum class GestureAction(val title: String) {
-    NONE("None"),
-    OPEN_DRAWER("Open App Drawer"),
-    OPEN_SEARCH("Open Smart Search"),
-    OPEN_CONTROL_CENTER("Open Control Center"),
-    LOCK_SCREEN("Lock Screen"),
-    NOTIFICATION_SHADE("Pull Notification Shade"),
-    RECENT_APPS("Recent Apps"),
-    SCREENSHOT("Take Screenshot"),
-    SWITCH_MODE("Cycle Home Mode"),
-    OPEN_STUDIO("Open Widget Studio"),
-    OPEN_SETTINGS("Open OmniHome Settings"),
-    TOGGLE_TORCH("Toggle Flashlight"),
-    OPEN_APP("Launch Specific App")
+    NONE("Nothing"),
+    OPEN_DRAWER("App drawer"),
+    OPEN_SEARCH("Search"),
+    OPEN_CONTROL_CENTER("Control Center"),
+    LOCK_SCREEN("Lock screen"),
+    NOTIFICATION_SHADE("Notifications"),
+    QUICK_SETTINGS("Quick settings"),
+    RECENT_APPS("Recent apps"),
+    SCREENSHOT("Screenshot"),
+    SWITCH_MODE("Switch launcher style"),
+    OPEN_STUDIO("Widget studio"),
+    OPEN_SETTINGS("OmniHome settings"),
+    TOGGLE_TORCH("Flashlight"),
+    HOME_MENU("Home menu"),
+    OPEN_APP("Open an app")
 }
 
 @Serializable
-enum class AppCategory(val title: String) {
-    COMMUNICATION("Communication"),
-    SOCIAL("Social"),
-    INTERNET("Internet"),
-    MEDIA("Media & Music"),
-    GAMES("Games"),
-    FINANCE("Finance"),
-    PRODUCTIVITY("Productivity"),
-    UTILITIES("Utilities"),
-    SETTINGS("System & Settings"),
-    OTHER("Other")
+enum class AppCategory(val title: String, val iosTitle: String) {
+    COMMUNICATION("Communication", "Social"),
+    SOCIAL("Social", "Social"),
+    INTERNET("Internet", "Information & Reading"),
+    MEDIA("Media", "Entertainment"),
+    GAMES("Games", "Games"),
+    FINANCE("Finance", "Productivity & Finance"),
+    SHOPPING("Shopping", "Shopping & Food"),
+    PRODUCTIVITY("Productivity", "Productivity & Finance"),
+    UTILITIES("Utility", "Utilities"),
+    SETTINGS("Settings", "Utilities"),
+    OTHER("Other", "Other")
 }
 
-/**
- * Runtime representation of an installed application combined with user customizations.
- */
+/** Runtime view of one launchable activity plus what the user changed about it. */
 data class AppEntry(
     val packageName: String,
     val activityName: String,
     val label: String,
     val customLabel: String? = null,
     val category: AppCategory = AppCategory.OTHER,
-    val icon: Drawable? = null,
-    val customIconPackDrawable: Drawable? = null,
-    val customPhotoUri: String? = null,
+    /** Square, full-bleed bitmap. Clip it with the chosen icon shape unless [iconPreShaped]. */
+    val icon: ImageBitmap? = null,
+    val iconPreShaped: Boolean = false,
+    val isSystemApp: Boolean = false,
+    val firstInstallTime: Long = 0L,
     val isHidden: Boolean = false,
     val isLocked: Boolean = false,
-    val isFavorite: Boolean = false,
-    val isInDock: Boolean = false,
     val badgeCount: Int = 0,
     val latestNotificationTitle: String? = null,
     val latestNotificationText: String? = null,
-    val swipeUpPackage: String? = null,
-    val usageScore: Int = 0
+    val swipeUpKey: String? = null,
+    val usageScore: Int = 0,
+    val lastUsed: Long = 0L
 ) {
+    /** Unique per launcher activity. A package can have several. */
+    val key: String get() = "$packageName/$activityName"
     val displayName: String
         get() = customLabel?.takeIf { it.isNotBlank() } ?: label
 }
 
 @Serializable
 data class AppOverride(
-    val packageName: String,
+    val key: String,
     val customLabel: String? = null,
     val customCategory: AppCategory? = null,
-    val customPhotoUri: String? = null,
+    val customIconUri: String? = null,
     val isHidden: Boolean = false,
     val isLocked: Boolean = false,
-    val isFavorite: Boolean = false,
-    val swipeUpPackage: String? = null,
-    val usageScore: Int = 0
+    val swipeUpKey: String? = null,
+    val usageScore: Int = 0,
+    val lastUsed: Long = 0L
+)
+
+data class ShortcutEntry(
+    val packageName: String,
+    val id: String,
+    val label: String,
+    val icon: ImageBitmap?
 )
 
 @Serializable
 data class HomeFolder(
     val id: String,
     val name: String,
-    val packageNames: List<String>,
-    val style: FolderStyle = FolderStyle.IOS_BLUR,
-    val isLocked: Boolean = false,
-    val pageIndex: Int = 0
+    val appKeys: List<String>,
+    val style: FolderStyle? = null
+)
+
+// ---------------------------------------------------------------- desktop grid
+
+@Serializable
+enum class GridItemType { APP, FOLDER, WIDGET }
+
+const val DOCK_PAGE = -1
+
+/**
+ * One thing placed on a desktop page or in the dock.
+ * [col]/[row] are in cells and may be half values when subgrid positioning is on.
+ */
+@Serializable
+data class GridItem(
+    val id: String,
+    val type: GridItemType,
+    val ref: String,
+    val page: Int = 0,
+    val col: Float = 0f,
+    val row: Float = 0f,
+    val spanX: Int = 1,
+    val spanY: Int = 1
 )
 
 @Serializable
-enum class ReadyWidgetKind(val title: String, val category: String) {
-    FLIP_CLOCK("Flip Clock", "Clock"),
-    ANALOG_CLOCK("Minimal Analog Clock", "Clock"),
-    WORD_CLOCK("Word Clock", "Clock"),
-    WEATHER_HOURLY("Weather & Forecast", "Weather"),
-    DUAL_BATTERY("Dual Battery Rings", "Battery"),
-    STEP_RINGS("Step & Activity Rings", "Health"),
-    MUSIC_VISUALIZER("Now Playing Visualizer", "Media"),
-    PHOTO_SLIDESHOW("Photo Memories Frame", "Photo"),
-    CALENDAR_COUNTDOWN("Calendar & Countdown", "Calendar"),
-    SYSTEM_MONITOR("RAM, Storage & Speed", "System"),
-    NOTES_TODO("Quick Notes & To-Do", "Productivity")
+data class DesktopLayout(
+    val columns: Int = 4,
+    val rows: Int = 6,
+    val dockColumns: Int = 4,
+    val pageCount: Int = 1,
+    val items: List<GridItem> = emptyList(),
+    val seeded: Boolean = false
+) {
+    val dockItems: List<GridItem> get() = items.filter { it.page == DOCK_PAGE }.sortedBy { it.col }
+    fun pageItems(page: Int): List<GridItem> = items.filter { it.page == page }
 }
+
+// ---------------------------------------------------------------------- widgets
+
+@Serializable
+enum class ReadyWidgetKind(val title: String, val category: String) {
+    SEARCH_BAR("Search bar", "Search"),
+    DIGITAL_CLOCK("Digital clock", "Clock"),
+    FLIP_CLOCK("Flip clock", "Clock"),
+    ANALOG_CLOCK("Analog clock", "Clock"),
+    WORD_CLOCK("Word clock", "Clock"),
+    WORLD_CLOCK("World clock", "Clock"),
+    DATE("Date", "Calendar"),
+    MONTH_CALENDAR("Month calendar", "Calendar"),
+    CALENDAR_COUNTDOWN("Countdown", "Calendar"),
+    NEXT_EVENT("Next event", "Calendar"),
+    WEATHER_HOURLY("Weather", "Weather"),
+    WEATHER_WEEK("Weather week", "Weather"),
+    DUAL_BATTERY("Batteries", "Battery"),
+    STEP_RINGS("Steps", "Health"),
+    MUSIC_VISUALIZER("Now playing", "Media"),
+    PHOTO_SLIDESHOW("Photo", "Photo"),
+    SYSTEM_MONITOR("RAM & storage", "System"),
+    NOTES_TODO("To-do", "Productivity"),
+    NOTE("Note", "Productivity"),
+    QUOTE("Quote", "Text")
+}
+
+@Serializable
+enum class WidgetBackground(val title: String) {
+    GLASS("Glass"),
+    SOLID("Colour"),
+    GRADIENT("Gradient"),
+    PHOTO("Photo"),
+    CLEAR("Clear")
+}
+
+@Serializable
+enum class WidgetFont(val title: String) {
+    DEFAULT("Default"),
+    ROUNDED("Rounded"),
+    SERIF("Serif"),
+    MONO("Mono"),
+    CONDENSED("Condensed"),
+    CURSIVE("Script")
+}
+
+@Serializable
+data class WidgetStyle(
+    val background: WidgetBackground = WidgetBackground.GLASS,
+    val colorA: Long = 0xFF1C1F2E,
+    val colorB: Long = 0xFF4338CA,
+    val textColor: Long = 0xFFFFFFFF,
+    val accentColor: Long = 0xFF22D3EE,
+    val font: WidgetFont = WidgetFont.DEFAULT,
+    val opacity: Float = 1f,
+    val backgroundPhotoUri: String? = null
+)
+
+@Serializable
+data class WidgetInstance(
+    val id: String,
+    val readyKind: ReadyWidgetKind? = null,
+    val widgyId: String? = null,
+    val appWidgetId: Int? = null,
+    val style: WidgetStyle = WidgetStyle(),
+    val photoUris: List<String> = emptyList(),
+    val text: String = "",
+    val title: String = "",
+    val targetEpochDay: Long = 0L,
+    val timeZoneIds: List<String> = emptyList()
+)
 
 @Serializable
 enum class WidgyBackgroundStyle(val title: String) {
     GLASS("Frosted Glass"),
-    TRANSPARENT_CROP("Transparent Wallpaper Crop"),
-    SOLID("Solid Card"),
-    GRADIENT("Gradient Glow")
+    TRANSPARENT_CROP("Transparent"),
+    SOLID("Solid"),
+    GRADIENT("Gradient")
 }
 
 @Serializable
 enum class WidgyLayerType(val title: String) {
-    TEXT("Text / Live Tag"),
-    SHAPE("Rounded Shape"),
-    RING_PROGRESS("Progress Ring"),
-    BAR_PROGRESS("Progress Bar"),
-    ANALOG_CLOCK("Clock Hands"),
-    BAR_CHART("Mini Chart"),
-    PHOTO("Photo / Icon")
+    TEXT("Text"),
+    SHAPE("Shape"),
+    RING_PROGRESS("Ring"),
+    BAR_PROGRESS("Bar"),
+    ANALOG_CLOCK("Clock"),
+    BAR_CHART("Chart"),
+    PHOTO("Photo")
 }
 
 @Serializable
@@ -177,9 +278,14 @@ data class WidgyLayer(
     val heightFraction: Float = 0.25f,
     val text: String = "{time}",
     val fontSizeSp: Float = 22f,
+    val font: WidgetFont = WidgetFont.DEFAULT,
+    val bold: Boolean = true,
     val colorHex: Long = 0xFFFFFFFF,
     val accentHex: Long = 0xFF22D3EE,
     val cornerRadiusDp: Float = 14f,
+    val rotation: Float = 0f,
+    val opacity: Float = 1f,
+    val photoUri: String? = null,
     val progressDataTag: String = "{battery}",
     val tapAction: GestureAction = GestureAction.NONE,
     val tapPackage: String? = null
@@ -203,19 +309,6 @@ data class WidgyWidgetConfig(
 )
 
 @Serializable
-data class HomeWidgetPlacement(
-    val id: String,
-    val readyKind: ReadyWidgetKind? = null,
-    val customWidgyId: String? = null,
-    val appWidgetId: Int? = null,
-    val pageIndex: Int = 0,
-    val spanCols: Int = 4,
-    val spanRows: Int = 2,
-    val subgridOffsetX: Float = 0f,
-    val subgridOffsetY: Float = 0f
-)
-
-@Serializable
 data class TodoItem(
     val id: String,
     val text: String,
@@ -226,12 +319,13 @@ data class TodoItem(
 data class GestureConfig(
     val doubleTap: GestureAction = GestureAction.LOCK_SCREEN,
     val swipeUp: GestureAction = GestureAction.OPEN_DRAWER,
-    val swipeDown: GestureAction = GestureAction.OPEN_SEARCH,
+    val swipeDown: GestureAction = GestureAction.NOTIFICATION_SHADE,
     val swipeDownRightCorner: GestureAction = GestureAction.OPEN_CONTROL_CENTER,
-    val twoFingerSwipeUp: GestureAction = GestureAction.OPEN_STUDIO,
-    val twoFingerSwipeDown: GestureAction = GestureAction.NOTIFICATION_SHADE,
-    val pinchIn: GestureAction = GestureAction.SWITCH_MODE,
-    val pinchOut: GestureAction = GestureAction.OPEN_SETTINGS
+    val twoFingerSwipeUp: GestureAction = GestureAction.OPEN_SETTINGS,
+    val twoFingerSwipeDown: GestureAction = GestureAction.QUICK_SETTINGS,
+    val pinchIn: GestureAction = GestureAction.HOME_MENU,
+    val pinchOut: GestureAction = GestureAction.OPEN_SEARCH,
+    val homeButton: GestureAction = GestureAction.NONE
 )
 
 @Serializable
@@ -246,26 +340,47 @@ data class ThemePack(
 )
 
 @Serializable
+data class DrawerTab(
+    val id: String,
+    val name: String,
+    val categories: List<AppCategory> = emptyList(),
+    val appKeys: List<String> = emptyList()
+)
+
+fun defaultDrawerTabs(): List<DrawerTab> = listOf(
+    DrawerTab("all", "Apps"),
+    DrawerTab("social", "Social", listOf(AppCategory.COMMUNICATION, AppCategory.SOCIAL)),
+    DrawerTab("games", "Games", listOf(AppCategory.GAMES)),
+    DrawerTab("media", "Media", listOf(AppCategory.MEDIA)),
+    DrawerTab("tools", "Tools", listOf(AppCategory.UTILITIES, AppCategory.PRODUCTIVITY, AppCategory.FINANCE, AppCategory.SETTINGS))
+)
+
+@Serializable
 data class LauncherSettings(
+    val onboardingDone: Boolean = false,
     val homeMode: HomeMode = HomeMode.GRID,
     val themeStyle: ThemeStyle = ThemeStyle.IOS_GLASS,
     val iconShape: IconShape = IconShape.SQUIRCLE,
-    val drawerStyle: DrawerStyle = DrawerStyle.CATEGORIES,
-    val folderStyle: FolderStyle = FolderStyle.IOS_BLUR,
+    val iconSizePercent: Int = 100,
+    val labelSizeSp: Int = 12,
+    val drawerStyle: DrawerStyle = DrawerStyle.VERTICAL,
+    val drawerColumns: Int = 5,
+    val folderStyle: FolderStyle = FolderStyle.GRID,
     val badgeStyle: BadgeStyle = BadgeStyle.NUMERIC,
-    val gridColumns: Int = 4,
-    val gridRows: Int = 6,
-    val enableSubgridPositioning: Boolean = true,
-    val infiniteHomeScroll: Boolean = true,
-    val dockPageCount: Int = 2,
-    val dockPackages: List<String> = emptyList(),
-    val dockShowGlassBackground: Boolean = true,
+    val enableSubgridPositioning: Boolean = false,
+    val infiniteHomeScroll: Boolean = false,
+    val wallpaperScroll: Boolean = true,
+    val dockShowGlassBackground: Boolean = false,
     val showAppLabels: Boolean = true,
+    val showDockLabels: Boolean = false,
     val minimalDotsInWaveMode: Boolean = false,
+    val waveShowIcons: Boolean = true,
     val ultraImmersiveMode: Boolean = false,
+    val wallpaperDim: Float = 0.08f,
     val blurIntensity: Float = 24f,
     val dynamicIslandEnabled: Boolean = true,
-    val assistiveTouchEnabled: Boolean = true,
+    val dynamicIslandAllModes: Boolean = false,
+    val assistiveTouchEnabled: Boolean = false,
     val controlCenterEnabled: Boolean = true,
     val systemWideOverlayEnabled: Boolean = false,
     val selectedIconPackPackage: String? = null,
@@ -276,47 +391,35 @@ data class LauncherSettings(
     val gestures: GestureConfig = GestureConfig(),
     val appOverrides: Map<String, AppOverride> = emptyMap(),
     val folders: List<HomeFolder> = emptyList(),
-    val homeWidgets: List<HomeWidgetPlacement> = defaultHomeWidgets(),
+    val widgets: List<WidgetInstance> = emptyList(),
+    val nova: DesktopLayout = DesktopLayout(columns = 5, rows = 6, dockColumns = 5),
+    val ios: DesktopLayout = DesktopLayout(columns = 4, rows = 6, dockColumns = 4),
+    val smartHomeKeys: List<String> = emptyList(),
+    val smartWidgetIds: List<String> = emptyList(),
+    val smartSeeded: Boolean = false,
+    val smartCategoryBarBottom: Boolean = true,
+    val niagaraFavorites: List<String> = emptyList(),
+    val niagaraWidgetIds: List<String> = emptyList(),
+    val niagaraSeeded: Boolean = false,
+    val iosTodayWidgetIds: List<String> = emptyList(),
+    val iosRemovedFromHome: List<String> = emptyList(),
     val customWidgyConfigs: List<WidgyWidgetConfig> = defaultWidgyTemplates(),
-    val drawerTabs: List<String> = listOf("All", "Social", "Games", "Tools"),
-    val todoItems: List<TodoItem> = listOf(
-        TodoItem("t1", "Set OmniHome as Default Launcher", false),
-        TodoItem("t2", "Customize Widgy Transparent Clock", false),
-        TodoItem("t3", "Enable Dynamic Island & Control Center", false)
-    ),
-    val noteText: String = "OmniHome Scratchpad: Tap to edit quick notes & reminders.",
-    val countdownTitle: String = "New Year",
-    val countdownEpochDaysOffset: Int = 25
-)
-
-fun defaultHomeWidgets(): List<HomeWidgetPlacement> = listOf(
-    HomeWidgetPlacement(
-        id = "hw_weather_clock",
-        readyKind = ReadyWidgetKind.WEATHER_HOURLY,
-        pageIndex = 0,
-        spanCols = 4,
-        spanRows = 2
-    ),
-    HomeWidgetPlacement(
-        id = "hw_battery",
-        readyKind = ReadyWidgetKind.DUAL_BATTERY,
-        pageIndex = 0,
-        spanCols = 2,
-        spanRows = 2
-    ),
-    HomeWidgetPlacement(
-        id = "hw_steps",
-        readyKind = ReadyWidgetKind.STEP_RINGS,
-        pageIndex = 0,
-        spanCols = 2,
-        spanRows = 2
-    )
+    val drawerTabs: List<DrawerTab> = defaultDrawerTabs(),
+    val todoItems: List<TodoItem> = emptyList(),
+    val noteText: String = "",
+    val recentSearches: List<String> = emptyList(),
+    /** Look for a newer OmniHome by itself and fetch it on Wi-Fi. */
+    val updateAuto: Boolean = true,
+    /** Install a fetched update without asking, where the phone allows it. */
+    val updateSilentInstall: Boolean = false,
+    val lastUpdateCheck: Long = 0L,
+    val skippedVersionCode: Long = 0L
 )
 
 fun defaultWidgyTemplates(): List<WidgyWidgetConfig> = listOf(
     WidgyWidgetConfig(
         id = "widgy_cyber_glass",
-        name = "Cyber Glass Dashboard",
+        name = "Glass Dashboard",
         spanCols = 4,
         spanRows = 2,
         backgroundStyle = WidgyBackgroundStyle.GLASS,
@@ -325,50 +428,29 @@ fun defaultWidgyTemplates(): List<WidgyWidgetConfig> = listOf(
         cornerRadiusDp = 24f,
         layers = listOf(
             WidgyLayer(
-                id = "l1",
-                name = "Digital Time",
-                type = WidgyLayerType.TEXT,
-                xFraction = 0.26f,
-                yFraction = 0.38f,
-                text = "{time}",
-                fontSizeSp = 34f,
-                colorHex = 0xFFFFFFFF
+                id = "l1", name = "Time", type = WidgyLayerType.TEXT,
+                xFraction = 0.28f, yFraction = 0.38f, text = "{time}", fontSizeSp = 34f
             ),
             WidgyLayer(
-                id = "l2",
-                name = "Date & Weather",
-                type = WidgyLayerType.TEXT,
-                xFraction = 0.28f,
-                yFraction = 0.68f,
-                text = "{date}  •  {weather}",
-                fontSizeSp = 12f,
-                colorHex = 0xFFCBD5E1
+                id = "l2", name = "Date & weather", type = WidgyLayerType.TEXT,
+                xFraction = 0.30f, yFraction = 0.68f, text = "{date}  •  {weather}",
+                fontSizeSp = 12f, bold = false, colorHex = 0xFFCBD5E1
             ),
             WidgyLayer(
-                id = "l3",
-                name = "Battery Ring",
-                type = WidgyLayerType.RING_PROGRESS,
-                xFraction = 0.78f,
-                yFraction = 0.42f,
-                widthFraction = 0.22f,
-                heightFraction = 0.45f,
-                progressDataTag = "{battery}",
-                accentHex = 0xFF4ADE80
+                id = "l3", name = "Battery ring", type = WidgyLayerType.RING_PROGRESS,
+                xFraction = 0.80f, yFraction = 0.42f, widthFraction = 0.22f, heightFraction = 0.45f,
+                progressDataTag = "{battery}", accentHex = 0xFF4ADE80
             ),
             WidgyLayer(
-                id = "l4",
-                name = "Steps Bar",
-                type = WidgyLayerType.BAR_PROGRESS,
-                xFraction = 0.50f,
-                yFraction = 0.86f,
-                widthFraction = 0.84f,
-                heightFraction = 0.08f,
-                progressDataTag = "{steps}",
-                accentHex = 0xFF22D3EE
+                id = "l4", name = "Storage bar", type = WidgyLayerType.BAR_PROGRESS,
+                xFraction = 0.50f, yFraction = 0.88f, widthFraction = 0.84f, heightFraction = 0.06f,
+                progressDataTag = "{storage}", accentHex = 0xFF22D3EE
             )
         )
     )
 )
+
+// ------------------------------------------------------------- runtime state
 
 data class ContactSearchResult(
     val id: String,
@@ -388,38 +470,58 @@ data class NotificationPreview(
 
 data class MediaPlaybackState(
     val isPlaying: Boolean = false,
-    val title: String = "Not Playing",
-    val artist: String = "Tap to open music",
+    val hasSession: Boolean = false,
+    val title: String = "Not playing",
+    val artist: String = "",
     val packageName: String? = null,
     val positionMs: Long = 0L,
-    val durationMs: Long = 100L
+    val durationMs: Long = 0L,
+    val artwork: ImageBitmap? = null
+)
+
+data class DayForecast(
+    val label: String,
+    val minC: Int,
+    val maxC: Int,
+    val code: Int
 )
 
 data class SystemTelemetry(
-    val timeText: String = "09:41",
+    val timeText: String = "--:--",
+    val amPm: String = "",
     val seconds: Int = 0,
-    val minutes: Int = 41,
-    val hours: Int = 9,
-    val dateText: String = "Mon, Dec 7",
-    val batteryPercent: Int = 85,
+    val minutes: Int = 0,
+    val hours: Int = 0,
+    val dateText: String = "",
+    val dayOfWeek: String = "",
+    val dayOfMonth: Int = 1,
+    val monthName: String = "",
+    val batteryPercent: Int = 0,
     val isCharging: Boolean = false,
-    val bluetoothDeviceName: String = "Earbuds",
+    val bluetoothDeviceName: String = "",
     val bluetoothBatteryPercent: Int? = null,
     val stepsToday: Int = 0,
     val stepGoal: Int = 8000,
-    val ramUsedPercent: Int = 48,
-    val ramSummary: String = "5.8 / 12 GB",
-    val storageUsedPercent: Int = 62,
-    val storageSummary: String = "158 / 256 GB",
-    val weatherTempC: Int = 24,
-    val weatherCondition: String = "Clear",
-    val weatherHourly: List<Pair<String, Int>> = listOf(
-        "Now" to 24, "12p" to 26, "3p" to 27, "6p" to 23, "9p" to 20
-    ),
-    val nextCalendarEvent: String = "No upcoming events",
-    val networkSpeedLabel: String = "5G • Fast",
+    val ramUsedPercent: Int = 0,
+    val ramSummary: String = "",
+    val storageUsedPercent: Int = 0,
+    val storageSummary: String = "",
+    val weatherLoaded: Boolean = false,
+    val weatherTempC: Int = 0,
+    val weatherCode: Int = 0,
+    val weatherCondition: String = "",
+    val weatherPlace: String = "",
+    val weatherHourly: List<Pair<String, Int>> = emptyList(),
+    val weatherDaily: List<DayForecast> = emptyList(),
+    val nextCalendarEvent: String = "",
+    val calendarPermission: Boolean = false,
+    val networkLabel: String = "",
     val isTorchOn: Boolean = false,
-    val brightnessPercent: Int = 65,
-    val volumePercent: Int = 60,
-    val isDndEnabled: Boolean = false
+    val brightnessPercent: Int = 50,
+    val volumePercent: Int = 50,
+    val isDndEnabled: Boolean = false,
+    val wifiOn: Boolean = false,
+    val bluetoothOn: Boolean = false,
+    val mobileDataOn: Boolean = false,
+    val airplaneOn: Boolean = false
 )

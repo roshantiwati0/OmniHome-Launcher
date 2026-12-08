@@ -19,16 +19,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.omnihome.launcher.data.model.*
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * High-FPS Compose Canvas renderer for Widgy-style DIY custom widgets.
- * Supports live system data tags, glass/transparent crop backgrounds, and tap actions.
+ * Draws a layer-by-layer custom widget (the Widgy-style designer output).
+ * The size comes from [modifier]; every layer is placed as a fraction of that size.
  */
 @Composable
 fun WidgyWidgetCanvas(
@@ -36,128 +41,107 @@ fun WidgyWidgetCanvas(
     telemetry: SystemTelemetry,
     media: MediaPlaybackState,
     onTapAction: (GestureAction, String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedLayerId: String? = null
 ) {
     val shape = RoundedCornerShape(config.cornerRadiusDp.dp)
     val bgModifier = when (config.backgroundStyle) {
         WidgyBackgroundStyle.GLASS -> Modifier
-            .clip(shape)
-            .background(Color(config.bgColorHex).copy(alpha = config.backgroundOpacity.coerceIn(0.1f, 0.95f)))
+            .background(Color(config.bgColorHex).copy(alpha = config.backgroundOpacity.coerceIn(0.05f, 0.95f)))
             .border(1.dp, Color(0x36FFFFFF), shape)
         WidgyBackgroundStyle.TRANSPARENT_CROP -> Modifier
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, Color(0x45FFFFFF), shape)
-        WidgyBackgroundStyle.SOLID -> Modifier
-            .clip(shape)
-            .background(Color(config.bgColorHex))
-        WidgyBackgroundStyle.GRADIENT -> Modifier
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(config.bgColorHex), Color(config.bgGradientEndHex))
-                )
-            )
-            .border(1.dp, Color(0x28FFFFFF), shape)
+        WidgyBackgroundStyle.SOLID -> Modifier.background(Color(config.bgColorHex))
+        WidgyBackgroundStyle.GRADIENT -> Modifier.background(
+            Brush.linearGradient(listOf(Color(config.bgColorHex), Color(config.bgGradientEndHex)))
+        )
     }
 
     BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
-            .height((config.spanRows * 76).dp)
+            .clip(shape)
             .then(bgModifier)
-            .clickable { onTapAction(config.tapAction, config.tapPackage) }
+            .then(
+                if (config.tapAction != GestureAction.NONE) Modifier.clickable { onTapAction(config.tapAction, config.tapPackage) }
+                else Modifier
+            )
     ) {
         val w = maxWidth
         val h = maxHeight
 
         config.layers.filter { it.visible }.forEach { layer ->
-            val xOff = (w * layer.xFraction)
-            val yOff = (h * layer.yFraction)
+            val boxW: Dp = (w * layer.widthFraction).coerceAtLeast(8.dp)
+            val boxH: Dp = (h * layer.heightFraction).coerceAtLeast(6.dp)
+            val isText = layer.type == WidgyLayerType.TEXT
+            // text is centred on its point and may be as wide as the widget
+            val layerW = if (isText) w else boxW
+            val layerH = if (isText) (layer.fontSizeSp * 1.5f).dp else boxH
+            val base = Modifier
+                .offset(x = w * layer.xFraction - layerW / 2, y = h * layer.yFraction - layerH / 2)
+                .size(layerW, layerH)
+                .graphicsLayer {
+                    rotationZ = layer.rotation
+                    alpha = layer.opacity.coerceIn(0f, 1f)
+                }
+                .then(
+                    if (layer.id == selectedLayerId && !isText) Modifier.border(1.dp, Color(0xFFFFD60A), RoundedCornerShape(4.dp))
+                    else Modifier
+                )
+                .then(
+                    if (layer.tapAction != GestureAction.NONE) Modifier.clickable { onTapAction(layer.tapAction, layer.tapPackage) }
+                    else Modifier
+                )
 
             when (layer.type) {
-                WidgyLayerType.TEXT -> {
-                    val resolved = resolveWidgyTags(layer.text, telemetry, media)
-                    Box(
-                        modifier = Modifier
-                            .offset(x = xOff - 60.dp, y = yOff - 16.dp)
-                            .widthIn(min = 120.dp)
-                            .clickable(enabled = layer.tapAction != GestureAction.NONE) {
-                                onTapAction(layer.tapAction, layer.tapPackage)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = resolved,
-                            color = Color(layer.colorHex),
-                            fontSize = layer.fontSizeSp.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                WidgyLayerType.SHAPE -> {
-                    val boxW = w * layer.widthFraction
-                    val boxH = h * layer.heightFraction
-                    Box(
-                        modifier = Modifier
-                            .offset(x = xOff - boxW / 2, y = yOff - boxH / 2)
-                            .size(boxW, boxH)
-                            .clip(RoundedCornerShape(layer.cornerRadiusDp.dp))
-                            .background(Color(layer.accentHex).copy(alpha = 0.3f))
-                            .border(1.dp, Color(layer.accentHex).copy(alpha = 0.6f), RoundedCornerShape(layer.cornerRadiusDp.dp))
+                WidgyLayerType.TEXT -> Box(base, contentAlignment = Alignment.Center) {
+                    Text(
+                        text = resolveWidgyTags(layer.text, telemetry, media),
+                        color = Color(layer.colorHex),
+                        fontSize = layer.fontSizeSp.sp,
+                        lineHeight = (layer.fontSizeSp * 1.2f).sp,
+                        fontWeight = if (layer.bold) FontWeight.SemiBold else FontWeight.Normal,
+                        fontFamily = widgetFontFamily(layer.font),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
+                WidgyLayerType.SHAPE -> Box(
+                    base
+                        .clip(RoundedCornerShape(layer.cornerRadiusDp.dp))
+                        .background(Color(layer.accentHex))
+                )
+
                 WidgyLayerType.RING_PROGRESS -> {
-                    val ringSize = (minOf(w, h) * layer.widthFraction * 1.6f).coerceAtLeast(42.dp)
                     val pct = resolveProgressFraction(layer.progressDataTag, telemetry)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .offset(x = xOff - ringSize / 2, y = yOff - ringSize / 2)
-                            .size(ringSize)
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val stroke = 6.dp.toPx()
-                            drawArc(
-                                color = Color(0x28FFFFFF),
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                style = Stroke(stroke)
-                            )
-                            drawArc(
-                                color = Color(layer.accentHex),
-                                startAngle = -90f,
-                                sweepAngle = 360f * pct,
-                                useCenter = false,
-                                style = Stroke(stroke, cap = StrokeCap.Round)
-                            )
+                    Box(base, contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val stroke = (size.minDimension * 0.12f).coerceAtLeast(3.dp.toPx())
+                            val d = size.minDimension - stroke
+                            val tl = Offset((size.width - d) / 2f, (size.height - d) / 2f)
+                            drawArc(Color(0x30FFFFFF), 0f, 360f, false, tl, Size(d, d), style = Stroke(stroke))
+                            drawArc(Color(layer.accentHex), -90f, 360f * pct, false, tl, Size(d, d), style = Stroke(stroke, cap = StrokeCap.Round))
                         }
                         Text(
                             text = "${(pct * 100).toInt()}%",
                             color = Color(layer.colorHex),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = (minOf(boxW, boxH).value * 0.24f).coerceIn(8f, 22f).sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = widgetFontFamily(layer.font)
                         )
                     }
                 }
 
                 WidgyLayerType.BAR_PROGRESS -> {
-                    val barW = w * layer.widthFraction
-                    val barH = (h * layer.heightFraction).coerceAtLeast(8.dp)
                     val pct = resolveProgressFraction(layer.progressDataTag, telemetry)
                     Box(
-                        modifier = Modifier
-                            .offset(x = xOff - barW / 2, y = yOff - barH / 2)
-                            .size(barW, barH)
+                        base
                             .clip(CircleShape)
-                            .background(Color(0x28FFFFFF))
+                            .background(Color(0x30FFFFFF))
                     ) {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth(pct)
+                            Modifier
+                                .fillMaxWidth(pct.coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .clip(CircleShape)
                                 .background(Color(layer.accentHex))
@@ -165,32 +149,23 @@ fun WidgyWidgetCanvas(
                     }
                 }
 
-                WidgyLayerType.ANALOG_CLOCK -> {
-                    val clockSize = (minOf(w, h) * layer.widthFraction * 1.7f).coerceAtLeast(52.dp)
-                    Canvas(
-                        modifier = Modifier
-                            .offset(x = xOff - clockSize / 2, y = yOff - clockSize / 2)
-                            .size(clockSize)
-                    ) {
-                        val r = size.minDimension / 2f
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        drawCircle(Color(0x20FFFFFF), radius = r, center = c)
-                        val hAng = Math.toRadians(((telemetry.hours % 12) + telemetry.minutes / 60f) * 30.0 - 90.0)
-                        val mAng = Math.toRadians(telemetry.minutes * 6.0 - 90.0)
-                        drawLine(Color(layer.colorHex), c, Offset(c.x + (r * 0.5f * cos(hAng)).toFloat(), c.y + (r * 0.5f * sin(hAng)).toFloat()), 3.dp.toPx(), StrokeCap.Round)
-                        drawLine(Color(layer.accentHex), c, Offset(c.x + (r * 0.78f * cos(mAng)).toFloat(), c.y + (r * 0.78f * sin(mAng)).toFloat()), 2.dp.toPx(), StrokeCap.Round)
-                    }
+                WidgyLayerType.ANALOG_CLOCK -> Canvas(base) {
+                    val r = size.minDimension / 2f
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(Color(0x22FFFFFF), radius = r, center = c)
+                    val hAng = Math.toRadians(((telemetry.hours % 12) + telemetry.minutes / 60f) * 30.0 - 90.0)
+                    val mAng = Math.toRadians(telemetry.minutes * 6.0 - 90.0)
+                    drawLine(Color(layer.colorHex), c, Offset(c.x + (r * 0.5f * cos(hAng)).toFloat(), c.y + (r * 0.5f * sin(hAng)).toFloat()), 3.dp.toPx(), StrokeCap.Round)
+                    drawLine(Color(layer.accentHex), c, Offset(c.x + (r * 0.78f * cos(mAng)).toFloat(), c.y + (r * 0.78f * sin(mAng)).toFloat()), 2.dp.toPx(), StrokeCap.Round)
                 }
 
                 WidgyLayerType.BAR_CHART -> {
-                    val chartW = w * layer.widthFraction
-                    val chartH = (h * layer.heightFraction).coerceAtLeast(28.dp)
-                    val samples = telemetry.weatherHourly.map { ((it.second + 10) / 50f).coerceIn(0.2f, 1f) }
-                    Canvas(
-                        modifier = Modifier
-                            .offset(x = xOff - chartW / 2, y = yOff - chartH / 2)
-                            .size(chartW, chartH)
-                    ) {
+                    val temps = telemetry.weatherHourly.map { it.second }
+                    val lo = temps.minOrNull() ?: 0
+                    val hi = (temps.maxOrNull() ?: 1).coerceAtLeast(lo + 1)
+                    val samples = if (temps.isEmpty()) listOf(0.4f, 0.7f, 0.55f, 0.9f, 0.6f)
+                    else temps.map { 0.25f + 0.75f * (it - lo) / (hi - lo).toFloat() }
+                    Canvas(base) {
                         val count = samples.size.coerceAtLeast(1)
                         val barWidth = size.width / (count * 1.6f)
                         samples.forEachIndexed { idx, frac ->
@@ -206,14 +181,21 @@ fun WidgyWidgetCanvas(
                 }
 
                 WidgyLayerType.PHOTO -> {
-                    val photoSize = (minOf(w, h) * layer.widthFraction * 1.5f).coerceAtLeast(40.dp)
-                    Box(
-                        modifier = Modifier
-                            .offset(x = xOff - photoSize / 2, y = yOff - photoSize / 2)
-                            .size(photoSize)
-                            .clip(RoundedCornerShape(layer.cornerRadiusDp.dp))
-                            .background(Brush.linearGradient(listOf(Color(layer.accentHex), Color(0xFFEC4899))))
-                    )
+                    val photoShape = RoundedCornerShape(layer.cornerRadiusDp.dp)
+                    if (layer.photoUri != null) {
+                        AsyncImage(
+                            model = layer.photoUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = base.clip(photoShape)
+                        )
+                    } else {
+                        Box(
+                            base
+                                .clip(photoShape)
+                                .background(Brush.linearGradient(listOf(Color(layer.accentHex), Color(0xFFEC4899))))
+                        )
+                    }
                 }
             }
         }
@@ -221,15 +203,20 @@ fun WidgyWidgetCanvas(
 }
 
 fun resolveWidgyTags(template: String, telemetry: SystemTelemetry, media: MediaPlaybackState): String {
+    val time = if (telemetry.amPm.isBlank()) telemetry.timeText else "${telemetry.timeText} ${telemetry.amPm}"
+    val weather = if (telemetry.weatherLoaded) "${telemetry.weatherTempC}° ${telemetry.weatherCondition}" else "--°"
     return template
-        .replace("{time}", telemetry.timeText)
+        .replace("{time}", time)
         .replace("{date}", telemetry.dateText)
+        .replace("{day}", telemetry.dayOfWeek)
         .replace("{battery}", "${telemetry.batteryPercent}%")
-        .replace("{charging}", if (telemetry.isCharging) "Charging" else "On Battery")
+        .replace("{charging}", if (telemetry.isCharging) "Charging" else "On battery")
         .replace("{steps}", "${telemetry.stepsToday}")
         .replace("{ram}", "${telemetry.ramUsedPercent}%")
         .replace("{storage}", "${telemetry.storageUsedPercent}%")
-        .replace("{weather}", "${telemetry.weatherTempC}°C ${telemetry.weatherCondition}")
+        .replace("{weather}", weather)
+        .replace("{temp}", if (telemetry.weatherLoaded) "${telemetry.weatherTempC}°" else "--°")
+        .replace("{place}", telemetry.weatherPlace)
         .replace("{song}", media.title)
         .replace("{artist}", media.artist)
         .replace("{next_event}", telemetry.nextCalendarEvent)
@@ -240,5 +227,6 @@ fun resolveProgressFraction(tag: String, telemetry: SystemTelemetry): Float = wh
     "{steps}" -> (telemetry.stepsToday.toFloat() / telemetry.stepGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
     "{ram}" -> telemetry.ramUsedPercent / 100f
     "{storage}" -> telemetry.storageUsedPercent / 100f
-    else -> 0.65f
+    "{day}" -> (telemetry.hours * 60 + telemetry.minutes) / 1440f
+    else -> 0f
 }

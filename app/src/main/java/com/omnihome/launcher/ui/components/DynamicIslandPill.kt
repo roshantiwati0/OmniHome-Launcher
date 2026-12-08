@@ -126,22 +126,24 @@ fun DynamicIslandPill(
                                 .background(tokens.accentSecondary)
                         )
                         Text(
-                            text = "OmniHome",
+                            text = telemetry.dayOfWeek.take(3) + " " + telemetry.dayOfMonth,
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
-                        Text(
-                            text = "${telemetry.weatherTempC}°",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 12.sp
-                        )
+                        if (telemetry.weatherLoaded) {
+                            Text(
+                                text = "${telemetry.weatherTempC}°",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
             } else {
                 // Expanded Dynamic Island Capsule
                 AnimatedContent(targetState = media.isPlaying, label = "islandContent") { playing ->
-                    if (playing || media.packageName != null) {
+                    if (playing || media.hasSession) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -204,7 +206,7 @@ fun DynamicIslandPill(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Dynamic Island", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(telemetry.timeText, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Text(
                                     "Control Center",
                                     color = tokens.accentSecondary,
@@ -238,7 +240,11 @@ fun DynamicIslandPill(
                                 }
                             } else {
                                 Text(
-                                    "${telemetry.dateText} • ${telemetry.weatherTempC}°C ${telemetry.weatherCondition} • ${telemetry.stepsToday} steps",
+                                    listOfNotNull(
+                                        telemetry.dateText,
+                                        if (telemetry.weatherLoaded) "${telemetry.weatherTempC}°C ${telemetry.weatherCondition}" else null,
+                                        "Battery ${telemetry.batteryPercent}%"
+                                    ).joinToString("  •  "),
                                     color = Color(0xFFCBD5E1),
                                     fontSize = 12.sp
                                 )

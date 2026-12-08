@@ -21,9 +21,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         ignoreUnknownKeys = true
         encodeDefaults = true
         prettyPrint = true
+        coerceInputValues = true
     }
 
-    private val settingsKey = stringPreferencesKey("launcher_settings_json")
+    private val settingsKey = stringPreferencesKey("launcher_settings_v2")
 
     val settingsFlow: Flow<LauncherSettings> = context.omniDataStore.data.map { prefs ->
         val raw = prefs[settingsKey]

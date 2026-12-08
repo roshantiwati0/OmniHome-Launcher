@@ -1,368 +1,253 @@
 package com.omnihome.launcher.ui.components
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
-import com.omnihome.launcher.data.model.*
+import com.omnihome.launcher.AppMenuRequest
+import com.omnihome.launcher.MainViewModel
+import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
-import com.omnihome.launcher.ui.theme.omniGlassCard
+import kotlinx.coroutines.delay
 
+/** An opened folder: its name on top (tap to rename) and the apps in a rounded card. */
 @Composable
-fun FolderPreviewTile(
-    folder: HomeFolder,
-    allApps: List<AppEntry>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, AppEntry>, iosStyle: Boolean) {
+    val folderId by vm.openFolderId.collectAsState()
+    val folder = settings.folders.firstOrNull { it.id == folderId }
+    if (folder == null) {
+        if (folderId != null) LaunchedEffect(folderId) { vm.setOpenFolder(null) }
+        return
+    }
     val tokens = LocalOmniTokens.current
-    val folderApps = remember(folder.packageNames, allApps) {
-        folder.packageNames.mapNotNull { pkg -> allApps.firstOrNull { it.packageName == pkg } }
+    val focusManager = LocalFocusManager.current
+    val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
+    var name by remember(folder.id) { mutableStateOf(folder.name) }
+    var shown by remember(folder.id) { mutableStateOf(false) }
+    LaunchedEffect(folder.id) { shown = true }
+    val scale by animateFloatAsState(if (shown) 1f else 0.7f, spring(dampingRatio = 0.75f, stiffness = 420f), label = "folderScale")
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "folderAlpha")
+    val columns = if (iosStyle || apps.size <= 9) 3 else 4
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x8C000000))
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    focusManager.clearFocus()
+                    vm.setOpenFolder(null)
+                }
+            }
+            .imePadding()
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .padding(horizontal = if (iosStyle) 30.dp else 24.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    this.alpha = alpha
+                }
+        ) {
+            BasicTextField(
+                value = name,
+                onValueChange = {
+                    name = it.take(30)
+                    vm.renameFolder(folder.id, name)
+                },
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = if (iosStyle) 30.sp else 22.sp,
+                    fontWeight = if (iosStyle) FontWeight.Normal else FontWeight.SemiBold,
+                    textAlign = if (iosStyle) TextAlign.Start else TextAlign.Center,
+                    shadow = LabelShadow
+                ),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(if (iosStyle) 38.dp else 28.dp))
+                    .background(if (iosStyle) Color(0x66FFFFFF) else tokens.glassSurface.copy(alpha = 0.92f))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(if (iosStyle) 38.dp else 28.dp))
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .padding(horizontal = 12.dp, vertical = 20.dp)
+            ) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier.heightIn(max = 440.dp)
+                ) {
+                    items(apps, key = { it.key }) { app ->
+                        AppIconButton(
+                            app = app,
+                            settings = settings,
+                            iconSize = 58.dp,
+                            showLabel = true,
+                            onClick = { vm.launchApp(app) },
+                            onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it, folderId = folder.id)) }
+                        )
+                    }
+                }
+            }
+            Text(
+                "Hold an app to move it out",
+                color = Color(0xB3FFFFFF),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Number pad that asks for the launcher PIN. It never shows the PIN itself.
+ * [onBiometric] is null when fingerprint or face unlock is turned off.
+ */
+@Composable
+fun PinPromptOverlay(
+    title: String,
+    subtitle: String,
+    pin: String,
+    onUnlocked: () -> Unit,
+    onCancel: () -> Unit,
+    onBiometric: (() -> Unit)?
+) {
+    var entered by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    val expected = pin.ifBlank { "1234" }
+
+    LaunchedEffect(Unit) { onBiometric?.invoke() }
+    LaunchedEffect(entered) {
+        if (entered.length >= expected.length) {
+            if (entered == expected) {
+                onUnlocked()
+            } else {
+                wrong = true
+                delay(450)
+                entered = ""
+            }
+        } else if (entered.isNotEmpty()) {
+            wrong = false
+        }
     }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(4.dp)
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xF2080A10))
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(24.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(58.dp)
-                .omniGlassCard(18.dp, 0.55f)
-                .padding(6.dp)
-        ) {
-            when (folder.style) {
-                FolderStyle.GRID, FolderStyle.IOS_BLUR -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        for (r in 0..1) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                for (c in 0..1) {
-                                    val app = folderApps.getOrNull(r * 2 + c)
-                                    MiniFolderAppIcon(app, Modifier.size(20.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-                FolderStyle.STACK -> {
-                    folderApps.take(3).reversed().forEachIndexed { idx, app ->
-                        MiniFolderAppIcon(
-                            app = app,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .graphicsLayer {
-                                    translationX = (idx - 1) * 8f
-                                    translationY = (1 - idx) * 6f
-                                }
-                        )
-                    }
-                }
-                FolderStyle.FAN -> {
-                    folderApps.take(3).forEachIndexed { idx, app ->
-                        MiniFolderAppIcon(
-                            app = app,
-                            modifier = Modifier
-                                .size(26.dp)
-                                .graphicsLayer {
-                                    rotationZ = (idx - 1) * 18f
-                                    translationX = (idx - 1) * 12f
-                                }
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(4.dp))
+        Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(34.dp))
+        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
         Text(
-            text = folder.name,
-            color = tokens.textPrimary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            if (wrong) "Wrong PIN, try again" else subtitle,
+            color = if (wrong) Color(0xFFFF6B6B) else Color(0xB3FFFFFF),
+            fontSize = 14.sp,
+            modifier = Modifier.padding(top = 4.dp)
         )
-    }
-}
-
-@Composable
-private fun MiniFolderAppIcon(app: AppEntry?, modifier: Modifier = Modifier) {
-    if (app == null) {
-        Box(modifier = modifier)
-        return
-    }
-    val bmp = remember(app.packageName, app.icon) {
-        app.icon?.let { runCatching { it.toBitmap(48, 48).asImageBitmap() }.getOrNull() }
-    }
-    if (bmp != null) {
-        Image(
-            bitmap = bmp,
-            contentDescription = app.displayName,
-            modifier = modifier.clip(RoundedCornerShape(6.dp))
-        )
-    } else {
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0x55FFFFFF))
-        )
-    }
-}
-
-@Composable
-fun ExpandedFolderOverlay(
-    folder: HomeFolder,
-    allApps: List<AppEntry>,
-    iconShape: IconShape,
-    badgeStyle: BadgeStyle,
-    onLaunchApp: (AppEntry) -> Unit,
-    onDeleteFolder: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val folderApps = remember(folder.packageNames, allApps) {
-        folder.packageNames.mapNotNull { pkg -> allApps.firstOrNull { it.packageName == pkg } }
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xAA05070D))
-            .clickable { onDismiss() }
-            .padding(24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .omniGlassCard(30.dp, 0.85f)
-                .clickable(enabled = false) {}
-                .padding(20.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(folder.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Row {
-                    IconButton(onClick = onDeleteFolder) {
-                        Icon(Icons.Rounded.DeleteOutline, "Delete Folder", tint = Color(0xFFFB7185))
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, "Close", tint = Color.White)
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.heightIn(max = 320.dp)
-            ) {
-                items(folderApps, key = { it.packageName }) { app ->
-                    AppIconView(
-                        app = app,
-                        iconShape = iconShape,
-                        badgeStyle = badgeStyle,
-                        onTap = {
-                            onDismiss()
-                            onLaunchApp(app)
-                        },
-                        onSwipeUp = {},
-                        onToggleFavorite = {},
-                        onToggleDock = {},
-                        onToggleHidden = {},
-                        onToggleLock = {},
-                        onRename = {},
-                        onUninstall = {}
-                    )
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 26.dp)) {
+            repeat(expected.length) { i ->
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(if (i < entered.length) Color.White else Color.Transparent)
+                        .border(1.5.dp, if (wrong) Color(0xFFFF6B6B) else Color.White, CircleShape)
+                )
             }
         }
-    }
-}
-
-@Composable
-fun PopupWidgetAppSheet(
-    app: AppEntry,
-    notifications: List<NotificationPreview>,
-    onOpenApp: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val tokens = LocalOmniTokens.current
-    val appNotifs = notifications.filter { it.packageName == app.packageName }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x9904060C))
-            .clickable { onDismiss() }
-            .padding(24.dp)
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .omniGlassCard(28.dp, 0.88f)
-                .clickable(enabled = false) {}
-                .padding(20.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    Text("${app.displayName} Pop-up", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Category: ${app.category.title} • Unread: ${app.badgeCount}", color = tokens.textSecondary, fontSize = 12.sp)
-                }
-                Button(onClick = {
-                    onDismiss()
-                    onOpenApp()
-                }) {
-                    Text("Open")
-                }
-            }
-            if (appNotifs.isEmpty()) {
-                Text("No active notifications for ${app.displayName}.", color = tokens.textSecondary, fontSize = 13.sp)
-            } else {
-                appNotifs.take(4).forEach { n ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x1EFFFFFF))
-                            .padding(12.dp)
-                    ) {
-                        Text(n.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text(n.text, color = tokens.textSecondary, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AppLockOverlay(
-    targetName: String,
-    expectedPin: String,
-    useBiometric: Boolean,
-    onRequestBiometric: () -> Unit,
-    onUnlocked: () -> Unit,
-    onCancel: () -> Unit
-) {
-    var pinInput by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf(false) }
-
-    LaunchedEffect(targetName, useBiometric) {
-        if (useBiometric) onRequestBiometric()
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xE605070E))
-            .padding(24.dp)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .omniGlassCard(30.dp, 0.9f)
-                .padding(24.dp)
-        ) {
-            Icon(Icons.Rounded.Lock, null, tint = Color(0xFFFACC15), modifier = Modifier.size(36.dp))
-            Text("Unlock $targetName", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                repeat(4) { idx ->
+        val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("bio", "0", "del"))
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp), modifier = Modifier.padding(vertical = 9.dp)) {
+                row.forEach { key ->
+                    val enabled = key != "bio" || onBiometric != null
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(14.dp)
+                            .size(72.dp)
                             .clip(CircleShape)
-                            .background(
-                                when {
-                                    error -> Color(0xFFEF4444)
-                                    idx < pinInput.length -> Color(0xFF22D3EE)
-                                    else -> Color(0x33FFFFFF)
+                            .background(if (key.length == 1) Color(0x26FFFFFF) else Color.Transparent)
+                            .clickable(
+                                enabled = enabled,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                when (key) {
+                                    "bio" -> onBiometric?.invoke()
+                                    "del" -> entered = entered.dropLast(1)
+                                    else -> if (entered.length < expected.length) entered += key
                                 }
-                            )
-                    )
-                }
-            }
-            if (error) {
-                Text("Incorrect PIN (default: $expectedPin)", color = Color(0xFFFB7185), fontSize = 12.sp)
-            }
-            // Numeric Keypad
-            val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("Bio", "0", "⌫"))
-            rows.forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    row.forEach { key ->
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x22FFFFFF))
-                                .border(1.dp, Color(0x22FFFFFF), CircleShape)
-                                .clickable {
-                                    error = false
-                                    when (key) {
-                                        "Bio" -> onRequestBiometric()
-                                        "⌫" -> if (pinInput.isNotEmpty()) pinInput = pinInput.dropLast(1)
-                                        else -> {
-                                            if (pinInput.length < 4) {
-                                                pinInput += key
-                                                if (pinInput.length == 4) {
-                                                    if (pinInput == expectedPin) {
-                                                        onUnlocked()
-                                                    } else {
-                                                        error = true
-                                                        pinInput = ""
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        ) {
-                            if (key == "Bio") {
-                                Icon(Icons.Rounded.Fingerprint, "Biometric", tint = Color(0xFF22D3EE))
-                            } else {
-                                Text(key, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             }
+                    ) {
+                        when (key) {
+                            "bio" -> if (onBiometric != null) Icon(Icons.Rounded.Fingerprint, "Use fingerprint", tint = Color.White, modifier = Modifier.size(30.dp))
+                            "del" -> Icon(Icons.Rounded.Backspace, "Delete", tint = Color.White, modifier = Modifier.size(26.dp))
+                            else -> Text(key, color = Color.White, fontSize = 28.sp)
                         }
                     }
                 }
             }
-            TextButton(onClick = onCancel) {
-                Text("Cancel", color = Color(0xFF94A3B8))
-            }
         }
+        Text(
+            "Cancel",
+            color = Color.White,
+            fontSize = 15.sp,
+            modifier = Modifier
+                .padding(top = 18.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onCancel)
+                .padding(horizontal = 22.dp, vertical = 10.dp)
+        )
     }
 }

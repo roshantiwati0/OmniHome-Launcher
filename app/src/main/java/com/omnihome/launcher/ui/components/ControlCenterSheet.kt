@@ -1,15 +1,11 @@
 package com.omnihome.launcher.ui.components
 
-import android.bluetooth.BluetoothManager
-import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.wifi.WifiManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -29,62 +25,50 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnihome.launcher.MainViewModel
+import com.omnihome.launcher.data.model.GestureAction
 import com.omnihome.launcher.data.model.HomeMode
-import com.omnihome.launcher.data.model.MediaPlaybackState
-import com.omnihome.launcher.data.model.SystemTelemetry
-import com.omnihome.launcher.providers.SystemTelemetryProvider
-import com.omnihome.launcher.services.OmniAccessibilityService
+import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.theme.omniGlassCard
 
+/** Pull-down panel with quick toggles, media, brightness, volume and the launcher-style switcher. */
 @Composable
-fun ControlCenterSheet(
-    telemetry: SystemTelemetry,
-    media: MediaPlaybackState,
-    currentMode: HomeMode,
-    telemetryProvider: SystemTelemetryProvider,
-    onSwitchMode: (HomeMode) -> Unit,
-    onOpenStudio: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onDismiss: () -> Unit
-) {
+fun ControlCenterSheet(vm: MainViewModel, settings: LauncherSettings) {
     val context = LocalContext.current
     val tokens = LocalOmniTokens.current
+    val telemetry by vm.telemetry.collectAsState()
+    val media by vm.mediaState.collectAsState()
+    val telemetryProvider = vm.telemetryProvider
+    val currentMode = settings.homeMode
+    val onDismiss = { vm.setControlCenterOpen(false) }
+    val onOpenStudio = { vm.setStudioOpen(true) }
+    val onOpenSettings = { vm.setSettingsOpen(true) }
+    val onSwitchMode: (HomeMode) -> Unit = { vm.setHomeMode(it) }
+    val wifiOn = telemetry.wifiOn
+    val btOn = telemetry.bluetoothOn
+    val mobileDataOn = telemetry.mobileDataOn
 
-    val wifiOn = remember(telemetry.timeText) {
-        runCatching {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            wm.isWifiEnabled
-        }.getOrDefault(true)
-    }
-    val btOn = remember(telemetry.timeText) {
-        runCatching {
-            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            bm.adapter?.isEnabled == true
-        }.getOrDefault(false)
-    }
-    val mobileDataOn = remember(telemetry.timeText) {
-        runCatching {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        }.getOrDefault(false)
+    fun open(action: String) {
+        runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { vm.showToast("This phone has no such settings page") }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xB304060C))
-            .clickable { onDismiss() }
-            .padding(horizontal = 18.dp, vertical = 28.dp)
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .statusBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .clickable(enabled = false) {}
+                .pointerInput(Unit) { detectTapGestures { } }
         ) {
             // Top bar
             Row(
@@ -94,7 +78,7 @@ fun ControlCenterSheet(
             ) {
                 Text("Control Center", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallGlassAction(Icons.Rounded.Widgets, "Studio") {
+                    SmallGlassAction(Icons.Rounded.Widgets, "Widget studio") {
                         onDismiss()
                         onOpenStudio()
                     }
@@ -128,7 +112,7 @@ fun ControlCenterSheet(
                             active = wifiOn,
                             activeColor = Color(0xFF3B82F6),
                             onClick = {
-                                context.startActivity(Intent(Settings.Panel.ACTION_WIFI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                open(Settings.Panel.ACTION_WIFI)
                             }
                         )
                         RoundControlToggle(
@@ -136,7 +120,7 @@ fun ControlCenterSheet(
                             active = btOn,
                             activeColor = Color(0xFF6366F1),
                             onClick = {
-                                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                open(Settings.ACTION_BLUETOOTH_SETTINGS)
                             }
                         )
                     }
@@ -146,15 +130,15 @@ fun ControlCenterSheet(
                             active = mobileDataOn,
                             activeColor = Color(0xFF22C55E),
                             onClick = {
-                                context.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                open(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
                             }
                         )
                         RoundControlToggle(
                             icon = Icons.Rounded.AirplanemodeActive,
-                            active = false,
+                            active = telemetry.airplaneOn,
                             activeColor = Color(0xFFF59E0B),
                             onClick = {
-                                context.startActivity(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                open(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
                             }
                         )
                     }
@@ -179,7 +163,7 @@ fun ControlCenterSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = media.artist,
+                            text = media.artist.ifBlank { if (media.hasSession) "" else "Play something to control it here" },
                             color = tokens.textSecondary,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -254,7 +238,7 @@ fun ControlCenterSheet(
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             onClick = {
                                 onDismiss()
-                                OmniAccessibilityService.takeScreenshot()
+                                vm.executeGesture(GestureAction.SCREENSHOT)
                             }
                         )
                         TileToggle(
@@ -265,7 +249,7 @@ fun ControlCenterSheet(
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             onClick = {
                                 onDismiss()
-                                OmniAccessibilityService.lockScreen()
+                                vm.executeGesture(GestureAction.LOCK_SCREEN)
                             }
                         )
                     }
@@ -282,7 +266,10 @@ fun ControlCenterSheet(
                         valuePercent = telemetry.brightnessPercent,
                         icon = Icons.Rounded.BrightnessHigh,
                         label = "${telemetry.brightnessPercent}%",
-                        onChange = { telemetryProvider.setBrightnessPercent(it) },
+                        onChange = {
+                            if (telemetryProvider.canWriteSettings()) telemetryProvider.setBrightnessPercent(it)
+                            else vm.requestPermission("write_settings")
+                        },
                         modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     VerticalIosSlider(
@@ -303,7 +290,7 @@ fun ControlCenterSheet(
                     .omniGlassCard(24.dp, 0.72f)
                     .padding(14.dp)
             ) {
-                Text("Instant Launcher Mode Switch", color = tokens.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("Launcher style", color = tokens.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     HomeMode.entries.forEach { mode ->
                         val selected = mode == currentMode
@@ -317,7 +304,7 @@ fun ControlCenterSheet(
                                 .padding(vertical = 10.dp, horizontal = 4.dp)
                         ) {
                             Text(
-                                text = mode.title.replace(" Mode", ""),
+                                text = if (mode == HomeMode.SMART) "Smart" else mode.title,
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

@@ -1,0 +1,353 @@
+package com.omnihome.launcher.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.BadgeStyle
+import com.omnihome.launcher.data.model.FolderStyle
+import com.omnihome.launcher.data.model.HomeFolder
+import com.omnihome.launcher.data.model.LauncherSettings
+import com.omnihome.launcher.ui.theme.iconShapeToCompose
+
+/** Holds the last known on-screen bounds of a composable without causing recomposition. */
+class BoundsHolder {
+    var rect: Rect = Rect.Zero
+}
+
+val LabelShadow = Shadow(color = Color(0xB3000000), offset = Offset(0f, 1.5f), blurRadius = 5f)
+
+/** Just the picture of an app, clipped to the chosen icon shape. */
+@Composable
+fun AppIconImage(
+    app: AppEntry?,
+    size: Dp,
+    shape: Shape,
+    modifier: Modifier = Modifier
+) {
+    val bmp = app?.icon
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = app.displayName,
+            contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
+        )
+    } else {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .size(size)
+                .clip(shape)
+                .background(Color(0x40FFFFFF))
+        ) {
+            Text(
+                text = app?.displayName?.take(1)?.uppercase() ?: "",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.4f).sp
+            )
+        }
+    }
+}
+
+@Composable
+fun NotificationBadge(count: Int, style: BadgeStyle, modifier: Modifier = Modifier) {
+    if (count <= 0 || style == BadgeStyle.NONE) return
+    if (style == BadgeStyle.DOT) {
+        Box(
+            modifier = modifier
+                .size(11.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFFF3B30))
+                .border(1.5.dp, Color.White, CircleShape)
+        )
+    } else {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFFF3B30))
+                .padding(horizontal = 4.dp)
+        ) {
+            Text(
+                text = if (count > 99) "99+" else count.toString(),
+                color = Color.White,
+                fontSize = 10.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun IconLabel(
+    text: String,
+    settings: LauncherSettings,
+    modifier: Modifier = Modifier,
+    color: Color = Color.White,
+    maxLines: Int = 1
+) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = settings.labelSizeSp.sp,
+        lineHeight = (settings.labelSizeSp + 3).sp,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        style = TextStyle(shadow = LabelShadow),
+        modifier = modifier
+    )
+}
+
+/**
+ * Icon with badge and optional label. It handles no touches: the desktop engine does
+ * its own hit testing, and lists wrap it in [AppIconButton].
+ */
+@Composable
+fun AppIconTile(
+    app: AppEntry?,
+    settings: LauncherSettings,
+    iconSize: Dp,
+    showLabel: Boolean,
+    modifier: Modifier = Modifier,
+    labelColor: Color = Color.White,
+    shape: Shape = iconShapeToCompose(settings.iconShape),
+    labelOverride: String? = null
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
+        Box {
+            AppIconImage(app = app, size = iconSize, shape = shape)
+            if (app != null) {
+                NotificationBadge(
+                    count = app.badgeCount,
+                    style = settings.badgeStyle,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 5.dp, y = (-5).dp)
+                )
+                if (app.isLocked) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 4.dp, y = 4.dp)
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xE6111827))
+                    ) {
+                        Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(10.dp))
+                    }
+                }
+            }
+        }
+        if (showLabel) {
+            Spacer(Modifier.height(5.dp))
+            IconLabel(
+                text = labelOverride ?: app?.displayName ?: "",
+                settings = settings,
+                color = labelColor,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
+    }
+}
+
+/** Tappable icon for lists and grids. Long press reports where the icon is on screen. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AppIconButton(
+    app: AppEntry,
+    settings: LauncherSettings,
+    iconSize: Dp,
+    showLabel: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (Rect) -> Unit,
+    modifier: Modifier = Modifier,
+    labelColor: Color = Color.White,
+    shape: Shape = iconShapeToCompose(settings.iconShape)
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "press")
+    val haptics = LocalHapticFeedback.current
+    val bounds = remember { BoundsHolder() }
+    AppIconTile(
+        app = app,
+        settings = settings,
+        iconSize = iconSize,
+        showLabel = showLabel,
+        labelColor = labelColor,
+        shape = shape,
+        modifier = modifier
+            .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick(bounds.rect)
+                }
+            )
+    )
+}
+
+/** The little preview of a folder: grid, iOS 3x3, stack or fan. */
+@Composable
+fun FolderIconImage(
+    apps: List<AppEntry>,
+    style: FolderStyle,
+    size: Dp,
+    shape: Shape,
+    modifier: Modifier = Modifier
+) {
+    val miniShape = RoundedCornerShape(26)
+    when (style) {
+        FolderStyle.GRID, FolderStyle.IOS_BLUR -> {
+            val perRow = if (style == FolderStyle.IOS_BLUR) 3 else 2
+            val pad = size * 0.13f
+            val gap = size * 0.06f
+            val mini = (size - pad * 2 - gap * (perRow - 1)) / perRow
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .clip(if (style == FolderStyle.IOS_BLUR) RoundedCornerShape(27) else shape)
+                    .background(Color(0x59FFFFFF))
+                    .border(0.5.dp, Color(0x40FFFFFF), if (style == FolderStyle.IOS_BLUR) RoundedCornerShape(27) else shape)
+                    .padding(pad)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    apps.take(perRow * perRow).chunked(perRow).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            row.forEach { a -> AppIconImage(a, mini, miniShape) }
+                        }
+                    }
+                }
+            }
+        }
+        FolderStyle.STACK -> {
+            Box(modifier = modifier.size(size)) {
+                val shown = apps.take(3).reversed()
+                shown.forEachIndexed { i, a ->
+                    val depth = shown.size - 1 - i
+                    AppIconImage(
+                        app = a,
+                        size = size * 0.78f,
+                        shape = shape,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = size * 0.11f * depth, y = -(size * 0.11f * depth))
+                            .graphicsLayer { alpha = 1f - depth * 0.18f }
+                    )
+                }
+            }
+        }
+        FolderStyle.FAN -> {
+            Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+                val shown = apps.take(3)
+                shown.forEachIndexed { i, a ->
+                    val angle = (i - (shown.size - 1) / 2f) * 22f
+                    AppIconImage(
+                        app = a,
+                        size = size * 0.66f,
+                        shape = shape,
+                        modifier = Modifier.graphicsLayer {
+                            rotationZ = angle
+                            translationX = angle * 0.012f * size.toPx()
+                            translationY = kotlin.math.abs(angle) * 0.004f * size.toPx()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FolderIconTile(
+    folder: HomeFolder,
+    appMap: Map<String, AppEntry>,
+    settings: LauncherSettings,
+    iconSize: Dp,
+    showLabel: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
+    val badge = apps.sumOf { it.badgeCount }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
+        Box {
+            FolderIconImage(
+                apps = apps,
+                style = folder.style ?: settings.folderStyle,
+                size = iconSize,
+                shape = iconShapeToCompose(settings.iconShape)
+            )
+            NotificationBadge(
+                count = badge,
+                style = settings.badgeStyle,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 5.dp, y = (-5).dp)
+            )
+        }
+        if (showLabel) {
+            Spacer(Modifier.height(5.dp))
+            IconLabel(text = folder.name, settings = settings, modifier = Modifier.padding(horizontal = 2.dp))
+        }
+    }
+}

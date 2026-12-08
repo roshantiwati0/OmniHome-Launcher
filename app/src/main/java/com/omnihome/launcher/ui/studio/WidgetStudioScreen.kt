@@ -1,8 +1,12 @@
 package com.omnihome.launcher.ui.studio
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,589 +14,663 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.*
-import com.omnihome.launcher.data.repository.IconPackInfo
-import com.omnihome.launcher.ui.theme.BuiltInThemePacks
-import com.omnihome.launcher.ui.theme.LocalOmniTokens
-import com.omnihome.launcher.ui.theme.omniGlassCard
-import com.omnihome.launcher.ui.widgets.ReadyMadeWidgetCard
+import com.omnihome.launcher.ui.components.AppPickerDialog
+import com.omnihome.launcher.ui.components.ChoiceRow
+import com.omnihome.launcher.ui.components.ClickRow
+import com.omnihome.launcher.ui.components.FullSheet
+import com.omnihome.launcher.ui.components.PillTabs
+import com.omnihome.launcher.ui.components.SectionCard
+import com.omnihome.launcher.ui.components.SliderRow
+import com.omnihome.launcher.ui.components.SwatchRow
+import com.omnihome.launcher.ui.components.SwitchRow
 import com.omnihome.launcher.ui.widgets.WidgyWidgetCanvas
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.util.UUID
+import kotlin.math.hypot
 
-@Composable
-fun WidgetStudioScreen(
-    settings: LauncherSettings,
-    telemetry: SystemTelemetry,
-    media: MediaPlaybackState,
-    iconPacks: List<IconPackInfo>,
-    onAddReadyWidget: (ReadyWidgetKind) -> Unit,
-    onLaunchExternalWidgetPicker: () -> Unit,
-    onSaveWidgy: (WidgyWidgetConfig, Boolean) -> Unit,
-    onApplyThemePack: (ThemePack) -> Unit,
-    onSelectIconPack: (String?) -> Unit,
-    onChangeIconShape: (IconShape) -> Unit,
-    onChangeThemeStyle: (ThemeStyle) -> Unit,
-    onChangeBlurIntensity: (Float) -> Unit,
-    onToggleTodo: (String) -> Unit,
-    onAddTodo: (String) -> Unit,
-    onTapAction: (GestureAction, String?) -> Unit,
-    onShowToast: (String) -> Unit,
-    onClose: () -> Unit
-) {
-    val tokens = LocalOmniTokens.current
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Ready Widgets", "DIY Widgy Editor", "Theme & Icons")
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xF5070A12))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Header
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Column {
-                Text("OmniHome Studio", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Color Widgets • Widgetsmith • Widgy • Themes (100% Free)", color = tokens.textSecondary, fontSize = 11.sp)
-            }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, "Close", tint = Color.White)
-            }
-        }
-
-        // Tabs
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        ) {
-            tabs.forEachIndexed { idx, title ->
-                val active = selectedTab == idx
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) tokens.accent else Color(0x1EFFFFFF))
-                        .clickable { selectedTab = idx }
-                        .padding(vertical = 10.dp)
-                ) {
-                    Text(title, color = Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        when (selectedTab) {
-            0 -> ReadyWidgetsGalleryTab(
-                settings = settings,
-                telemetry = telemetry,
-                media = media,
-                onAddReadyWidget = onAddReadyWidget,
-                onLaunchExternalWidgetPicker = onLaunchExternalWidgetPicker,
-                onToggleTodo = onToggleTodo,
-                onAddTodo = onAddTodo
-            )
-            1 -> DiyWidgyEditorTab(
-                existingTemplates = settings.customWidgyConfigs,
-                telemetry = telemetry,
-                media = media,
-                onSaveWidgy = onSaveWidgy,
-                onTapAction = onTapAction,
-                onShowToast = onShowToast
-            )
-            2 -> ThemePacksAndIconsTab(
-                settings = settings,
-                iconPacks = iconPacks,
-                onApplyThemePack = onApplyThemePack,
-                onSelectIconPack = onSelectIconPack,
-                onChangeIconShape = onChangeIconShape,
-                onChangeThemeStyle = onChangeThemeStyle,
-                onChangeBlurIntensity = onChangeBlurIntensity
-            )
-        }
-    }
+private val studioJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    prettyPrint = true
+    coerceInputValues = true
 }
 
-@Composable
-private fun ReadyWidgetsGalleryTab(
-    settings: LauncherSettings,
-    telemetry: SystemTelemetry,
-    media: MediaPlaybackState,
-    onAddReadyWidget: (ReadyWidgetKind) -> Unit,
-    onLaunchExternalWidgetPicker: () -> Unit,
-    onToggleTodo: (String) -> Unit,
-    onAddTodo: (String) -> Unit
-) {
-    val tokens = LocalOmniTokens.current
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omniGlassCard(20.dp, 0.7f)
-                    .clickable(onClick = onLaunchExternalWidgetPicker)
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Text("Add System / 3rd-Party Android Widget", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text("WhatsApp, Spotify, Google, Calendar, etc. via AppWidgetHost", color = tokens.textSecondary, fontSize = 11.sp)
-                }
-                Icon(Icons.Rounded.AddCircle, null, tint = tokens.accentSecondary)
-            }
-        }
+private val liveTags = listOf(
+    "{time}", "{date}", "{day}", "{battery}", "{charging}", "{steps}", "{ram}", "{storage}",
+    "{weather}", "{temp}", "{place}", "{song}", "{artist}", "{next_event}"
+)
 
-        items(ReadyWidgetKind.entries) { kind ->
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("${kind.title} (${kind.category})", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    FilledTonalButton(onClick = { onAddReadyWidget(kind) }) {
-                        Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add to Home", fontSize = 12.sp)
+private val progressTags = listOf("{battery}", "{steps}", "{ram}", "{storage}", "{day}")
+
+private fun progressTagName(tag: String) = when (tag) {
+    "{battery}" -> "Battery"
+    "{steps}" -> "Steps"
+    "{ram}" -> "RAM"
+    "{storage}" -> "Storage"
+    "{day}" -> "Day gone"
+    else -> tag
+}
+
+private fun blankWidgy(number: Int) = WidgyWidgetConfig(
+    id = LayoutSeeder.newId("widgy"),
+    name = "My widget $number",
+    layers = listOf(
+        WidgyLayer(LayoutSeeder.newId("l"), "Time", WidgyLayerType.TEXT, xFraction = 0.5f, yFraction = 0.42f, text = "{time}", fontSizeSp = 36f),
+        WidgyLayer(
+            LayoutSeeder.newId("l"), "Date", WidgyLayerType.TEXT, xFraction = 0.5f, yFraction = 0.72f,
+            text = "{day}, {date}", fontSizeSp = 13f, bold = false, colorHex = 0xFFCBD5E1
+        )
+    )
+)
+
+private fun starterDesigns(): List<WidgyWidgetConfig> = listOf(
+    WidgyWidgetConfig(
+        id = "starter_rings", name = "Three rings", spanCols = 4, spanRows = 2,
+        backgroundStyle = WidgyBackgroundStyle.SOLID, bgColorHex = 0xFF0B0B0F,
+        layers = listOf(
+            WidgyLayer("a", "Battery", WidgyLayerType.RING_PROGRESS, xFraction = 0.2f, yFraction = 0.45f, widthFraction = 0.24f, heightFraction = 0.5f, progressDataTag = "{battery}", accentHex = 0xFF34C759),
+            WidgyLayer("b", "Steps", WidgyLayerType.RING_PROGRESS, xFraction = 0.5f, yFraction = 0.45f, widthFraction = 0.24f, heightFraction = 0.5f, progressDataTag = "{steps}", accentHex = 0xFFFF9500),
+            WidgyLayer("c", "Storage", WidgyLayerType.RING_PROGRESS, xFraction = 0.8f, yFraction = 0.45f, widthFraction = 0.24f, heightFraction = 0.5f, progressDataTag = "{storage}", accentHex = 0xFF0A84FF),
+            WidgyLayer("d", "Battery text", WidgyLayerType.TEXT, xFraction = 0.2f, yFraction = 0.86f, text = "{battery}", fontSizeSp = 12f, bold = false),
+            WidgyLayer("e", "Steps text", WidgyLayerType.TEXT, xFraction = 0.5f, yFraction = 0.86f, text = "{steps} steps", fontSizeSp = 12f, bold = false),
+            WidgyLayer("f", "Storage text", WidgyLayerType.TEXT, xFraction = 0.8f, yFraction = 0.86f, text = "{storage} used", fontSizeSp = 12f, bold = false)
+        )
+    ),
+    WidgyWidgetConfig(
+        id = "starter_big_time", name = "Big time", spanCols = 4, spanRows = 2,
+        backgroundStyle = WidgyBackgroundStyle.GRADIENT, bgColorHex = 0xFFEC4899, bgGradientEndHex = 0xFF8B5CF6,
+        layers = listOf(
+            WidgyLayer("a", "Time", WidgyLayerType.TEXT, xFraction = 0.5f, yFraction = 0.4f, text = "{time}", fontSizeSp = 46f, font = WidgetFont.ROUNDED),
+            WidgyLayer("b", "Day", WidgyLayerType.TEXT, xFraction = 0.5f, yFraction = 0.72f, text = "{day}  •  {temp}", fontSizeSp = 14f, bold = false),
+            WidgyLayer("c", "Day bar", WidgyLayerType.BAR_PROGRESS, xFraction = 0.5f, yFraction = 0.9f, widthFraction = 0.8f, heightFraction = 0.05f, progressDataTag = "{day}", accentHex = 0xFFFFFFFF)
+        )
+    ),
+    WidgyWidgetConfig(
+        id = "starter_music", name = "Song card", spanCols = 4, spanRows = 2,
+        backgroundStyle = WidgyBackgroundStyle.GLASS,
+        layers = listOf(
+            WidgyLayer("a", "Clock", WidgyLayerType.ANALOG_CLOCK, xFraction = 0.2f, yFraction = 0.5f, widthFraction = 0.3f, heightFraction = 0.66f, accentHex = 0xFFFF3B30),
+            WidgyLayer("b", "Song", WidgyLayerType.TEXT, xFraction = 0.65f, yFraction = 0.36f, text = "{song}", fontSizeSp = 17f),
+            WidgyLayer("c", "Artist", WidgyLayerType.TEXT, xFraction = 0.65f, yFraction = 0.6f, text = "{artist}", fontSizeSp = 12f, bold = false, colorHex = 0xFFCBD5E1)
+        )
+    )
+)
+
+/** Layer-by-layer widget designer: place text, rings, bars, clocks, shapes and photos, then add it to home. */
+@Composable
+fun WidgetStudioScreen(vm: MainViewModel, settings: LauncherSettings) {
+    var editing by remember { mutableStateOf<WidgyWidgetConfig?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val current = editing
+
+    if (current == null) {
+        FullSheet(
+            title = "Widget studio",
+            subtitle = "Design your own widgets, layer by layer",
+            onClose = { vm.setStudioOpen(false) }
+        ) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(key = "actions") {
+                    SectionCard {
+                        ClickRow("New blank widget", "Start with a clock and a date") {
+                            editing = blankWidgy(settings.customWidgyConfigs.size + 1)
+                        }
+                        ClickRow("Paste a shared design", "Import a design someone copied for you") { importing = true }
+                        ClickRow("Ready-made widgets", "Clocks, weather, calendar, photos and more") {
+                            vm.setStudioOpen(false)
+                            vm.openWidgetPicker(false)
+                        }
                     }
                 }
-                ReadyMadeWidgetCard(
-                    kind = kind,
-                    telemetry = telemetry,
-                    media = media,
-                    settings = settings,
-                    onToggleTodo = onToggleTodo,
-                    onAddTodo = onAddTodo,
-                    onOpenMediaApp = {},
-                    onEditNote = {}
-                )
+                if (settings.customWidgyConfigs.isNotEmpty()) {
+                    item(key = "mine_title") { StudioHeading("Your designs") }
+                    items(settings.customWidgyConfigs, key = { "mine_" + it.id }) { config ->
+                        DesignCard(config, vm, "Tap to edit") { editing = config }
+                    }
+                }
+                item(key = "starter_title") { StudioHeading("Start from a design") }
+                items(starterDesigns(), key = { it.id }) { config ->
+                    DesignCard(config, vm, "Tap to make it yours") {
+                        editing = config.copy(id = LayoutSeeder.newId("widgy"))
+                    }
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun DiyWidgyEditorTab(
-    existingTemplates: List<WidgyWidgetConfig>,
-    telemetry: SystemTelemetry,
-    media: MediaPlaybackState,
-    onSaveWidgy: (WidgyWidgetConfig, Boolean) -> Unit,
-    onTapAction: (GestureAction, String?) -> Unit,
-    onShowToast: (String) -> Unit
-) {
-    val tokens = LocalOmniTokens.current
-    val clipboard = LocalClipboardManager.current
-    val jsonCodec = remember { Json { ignoreUnknownKeys = true; prettyPrint = true } }
-
-    var draft by remember {
-        mutableStateOf(
-            existingTemplates.firstOrNull() ?: defaultWidgyTemplates().first().copy(
-                id = "widgy_${UUID.randomUUID().toString().take(6)}"
-            )
+    } else {
+        WidgyEditor(
+            initial = current,
+            vm = vm,
+            settings = settings,
+            onBack = { editing = null }
         )
     }
-    var selectedLayerId by remember { mutableStateOf(draft.layers.firstOrNull()?.id) }
-    var showImportDialog by remember { mutableStateOf(false) }
 
-    val selectedLayer = draft.layers.firstOrNull { it.id == selectedLayerId }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Live Canvas Preview
-        item {
-            Text("Live Widgy Preview", color = tokens.textSecondary, fontSize = 12.sp)
-            Spacer(Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(tokens.wallpaperBrush)
-                    .padding(14.dp)
-            ) {
-                WidgyWidgetCanvas(
-                    config = draft,
-                    telemetry = telemetry,
-                    media = media,
-                    onTapAction = onTapAction
-                )
-            }
-        }
-
-        // Actions Row: Save, New, Export JSON, Import JSON
-        item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState())
-            ) {
-                Button(onClick = { onSaveWidgy(draft, true) }) {
-                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Save & Add Home")
-                }
-                OutlinedButton(onClick = {
-                    val fresh = WidgyWidgetConfig(
-                        id = "widgy_${UUID.randomUUID().toString().take(6)}",
-                        name = "Custom Widgy ${existingTemplates.size + 1}",
-                        layers = listOf(
-                            WidgyLayer("l1", "Clock", WidgyLayerType.TEXT, xFraction = 0.5f, yFraction = 0.4f, text = "{time}", fontSizeSp = 34f)
-                        )
-                    )
-                    draft = fresh
-                    selectedLayerId = "l1"
-                }) {
-                    Text("New Blank")
-                }
-                OutlinedButton(onClick = {
-                    clipboard.setText(AnnotatedString(jsonCodec.encodeToString(draft)))
-                    onShowToast("Widgy JSON copied to clipboard")
-                }) {
-                    Text("Export JSON")
-                }
-                OutlinedButton(onClick = { showImportDialog = true }) {
-                    Text("Import JSON")
-                }
-            }
-        }
-
-        // Widget Name & Background Style
-        item {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omniGlassCard(20.dp, 0.7f)
-                    .padding(14.dp)
-            ) {
-                OutlinedTextField(
-                    value = draft.name,
-                    onValueChange = { draft = draft.copy(name = it) },
-                    label = { Text("Widget Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Background Style", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                ) {
-                    WidgyBackgroundStyle.entries.forEach { bg ->
-                        FilterChip(
-                            selected = draft.backgroundStyle == bg,
-                            onClick = { draft = draft.copy(backgroundStyle = bg) },
-                            label = { Text(bg.title, fontSize = 11.sp) }
-                        )
-                    }
-                }
-                Text("Blur: ${draft.blurStrength.toInt()}  |  Opacity: ${(draft.backgroundOpacity * 100).toInt()}%  |  Radius: ${draft.cornerRadiusDp.toInt()}dp", color = tokens.textSecondary, fontSize = 11.sp)
-                Slider(value = draft.blurStrength, onValueChange = { draft = draft.copy(blurStrength = it) }, valueRange = 0f..40f)
-                Slider(value = draft.backgroundOpacity, onValueChange = { draft = draft.copy(backgroundOpacity = it) }, valueRange = 0.05f..0.95f)
-                Slider(value = draft.cornerRadiusDp, onValueChange = { draft = draft.copy(cornerRadiusDp = it) }, valueRange = 4f..36f)
-            }
-        }
-
-        // Layers Manager
-        item {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omniGlassCard(20.dp, 0.7f)
-                    .padding(14.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Layers (${draft.layers.size})", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        WidgyLayerType.entries.forEach { lt ->
-                            AssistChip(
-                                onClick = {
-                                    val newLayer = WidgyLayer(
-                                        id = "l_${UUID.randomUUID().toString().take(5)}",
-                                        name = lt.title,
-                                        type = lt
-                                    )
-                                    draft = draft.copy(layers = draft.layers + newLayer)
-                                    selectedLayerId = newLayer.id
-                                },
-                                label = { Text("+ ${lt.title.substringBefore(" ")}", fontSize = 10.sp) }
-                            )
-                        }
-                    }
-                }
-
-                draft.layers.forEach { layer ->
-                    val isSel = layer.id == selectedLayerId
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSel) tokens.accent.copy(alpha = 0.35f) else Color(0x18FFFFFF))
-                            .clickable { selectedLayerId = layer.id }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Text("${layer.name} (${layer.type.title})", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        IconButton(
-                            onClick = {
-                                draft = draft.copy(layers = draft.layers.map {
-                                    if (it.id == layer.id) it.copy(visible = !it.visible) else it
-                                })
-                            },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                draft = draft.copy(layers = draft.layers.filterNot { it.id == layer.id })
-                            },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFB7185), modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Selected Layer Inspector
-        if (selectedLayer != null) {
-            item {
-                fun updateSelected(transform: (WidgyLayer) -> WidgyLayer) {
-                    draft = draft.copy(layers = draft.layers.map {
-                        if (it.id == selectedLayer.id) transform(it) else it
-                    })
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .omniGlassCard(20.dp, 0.7f)
-                        .padding(14.dp)
-                ) {
-                    Text("Edit Layer: ${selectedLayer.name}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    if (selectedLayer.type == WidgyLayerType.TEXT) {
-                        OutlinedTextField(
-                            value = selectedLayer.text,
-                            onValueChange = { v -> updateSelected { it.copy(text = v) } },
-                            label = { Text("Text or Live Tag") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                            listOf("{time}", "{date}", "{battery}", "{steps}", "{ram}", "{weather}", "{song}", "{next_event}").forEach { tag ->
-                                AssistChip(
-                                    onClick = { updateSelected { it.copy(text = it.text + " $tag") } },
-                                    label = { Text(tag, fontSize = 10.sp) }
-                                )
-                            }
-                        }
-                        Text("Font Size: ${selectedLayer.fontSizeSp.toInt()}sp", color = tokens.textSecondary, fontSize = 11.sp)
-                        Slider(value = selectedLayer.fontSizeSp, onValueChange = { v -> updateSelected { it.copy(fontSizeSp = v) } }, valueRange = 10f..48f)
-                    }
-
-                    if (selectedLayer.type == WidgyLayerType.RING_PROGRESS || selectedLayer.type == WidgyLayerType.BAR_PROGRESS) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("{battery}", "{steps}", "{ram}", "{storage}").forEach { tag ->
-                                FilterChip(
-                                    selected = selectedLayer.progressDataTag == tag,
-                                    onClick = { updateSelected { it.copy(progressDataTag = tag) } },
-                                    label = { Text(tag, fontSize = 10.sp) }
-                                )
-                            }
-                        }
-                    }
-
-                    Text("Position X: ${(selectedLayer.xFraction * 100).toInt()}%  |  Y: ${(selectedLayer.yFraction * 100).toInt()}%", color = tokens.textSecondary, fontSize = 11.sp)
-                    Slider(value = selectedLayer.xFraction, onValueChange = { v -> updateSelected { it.copy(xFraction = v) } }, valueRange = 0.08f..0.92f)
-                    Slider(value = selectedLayer.yFraction, onValueChange = { v -> updateSelected { it.copy(yFraction = v) } }, valueRange = 0.1f..0.9f)
-
-                    Text("Accent Color", color = tokens.textSecondary, fontSize = 11.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        listOf(0xFFFFFFFFL, 0xFF22D3EEL, 0xFF4ADE80L, 0xFF6366F1L, 0xFFFB7185L, 0xFFFACC15L).forEach { hex ->
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(hex))
-                                    .border(2.dp, if (selectedLayer.accentHex == hex) Color.White else Color.Transparent, CircleShape)
-                                    .clickable { updateSelected { it.copy(accentHex = hex, colorHex = hex) } }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showImportDialog) {
-        var jsonText by remember { mutableStateOf("") }
+    if (importing) {
+        var raw by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Import Widgy JSON") },
+            onDismissRequest = { importing = false },
+            title = { Text("Paste design") },
             text = {
                 OutlinedTextField(
-                    value = jsonText,
-                    onValueChange = { jsonText = it },
-                    label = { Text("Paste Widgy JSON") },
-                    maxLines = 6
+                    value = raw, onValueChange = { raw = it },
+                    label = { Text("Design text") }, maxLines = 8, modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val parsed = runCatching { jsonCodec.decodeFromString<WidgyWidgetConfig>(jsonText) }.getOrNull()
-                    if (parsed != null) {
-                        draft = parsed.copy(id = "widgy_${UUID.randomUUID().toString().take(6)}")
-                        selectedLayerId = draft.layers.firstOrNull()?.id
-                        onShowToast("Imported Widgy!")
+                    val parsed = runCatching { studioJson.decodeFromString<WidgyWidgetConfig>(raw.trim()) }.getOrNull()
+                    if (parsed == null || parsed.layers.isEmpty()) {
+                        vm.showToast("That is not a widget design")
                     } else {
-                        onShowToast("Invalid Widgy JSON")
+                        editing = parsed.copy(id = LayoutSeeder.newId("widgy"))
                     }
-                    showImportDialog = false
+                    importing = false
                 }) { Text("Import") }
             },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { importing = false }) { Text("Cancel") } }
         )
     }
 }
 
 @Composable
-private fun ThemePacksAndIconsTab(
-    settings: LauncherSettings,
-    iconPacks: List<IconPackInfo>,
-    onApplyThemePack: (ThemePack) -> Unit,
-    onSelectIconPack: (String?) -> Unit,
-    onChangeIconShape: (IconShape) -> Unit,
-    onChangeThemeStyle: (ThemeStyle) -> Unit,
-    onChangeBlurIntensity: (Float) -> Unit
-) {
-    val tokens = LocalOmniTokens.current
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+private fun StudioHeading(text: String) {
+    Text(text, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+}
+
+@Composable
+private fun DesignCard(config: WidgyWidgetConfig, vm: MainViewModel, hint: String, onClick: () -> Unit) {
+    val telemetry by vm.telemetry.collectAsState()
+    val media by vm.mediaState.collectAsState()
+    Column {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF1E1B4B), Color(0xFF0C3642))))
+                .padding(12.dp)
+        ) {
+            WidgyWidgetCanvas(
+                config = config.copy(tapAction = GestureAction.NONE),
+                telemetry = telemetry,
+                media = media,
+                onTapAction = { _, _ -> },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((config.spanRows.coerceIn(1, 4) * 78).dp)
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clickable(onClick = onClick)
+            )
+        }
+        Row(Modifier.padding(start = 6.dp, top = 6.dp, end = 6.dp)) {
+            Text(config.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, color = Color(0xFF94A3B8), fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun PillButton(text: String, filled: Boolean = false, onClick: () -> Unit) {
+    Text(
+        text,
+        color = if (filled) Color.Black else Color.White,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (filled) Color.White else Color(0x29FFFFFF))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun SmallIcon(icon: ImageVector, tint: Color = Color.White, onClick: () -> Unit) {
+    Icon(
+        icon, null, tint = tint,
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .padding(8.dp)
+    )
+}
+
+@Composable
+private fun WidgyEditor(initial: WidgyWidgetConfig, vm: MainViewModel, settings: LauncherSettings, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val telemetry by vm.telemetry.collectAsState()
+    val media by vm.mediaState.collectAsState()
+    val apps by vm.apps.collectAsState()
+
+    var draft by remember(initial.id) { mutableStateOf(initial) }
+    var selectedId by remember(initial.id) { mutableStateOf(initial.layers.lastOrNull()?.id) }
+    var tab by remember { mutableIntStateOf(0) }
+    var pickAppFor by remember { mutableStateOf<String?>(null) } // "widget" or a layer id
+    val selected = draft.layers.firstOrNull { it.id == selectedId }
+    val alreadySaved = settings.customWidgyConfigs.any { it.id == draft.id }
+    val maxCols = if (settings.homeMode == HomeMode.IOS) settings.ios.columns else settings.nova.columns
+
+    fun updateLayer(id: String, transform: (WidgyLayer) -> WidgyLayer) {
+        draft = draft.copy(layers = draft.layers.map { if (it.id == id) transform(it) else it })
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = selectedId
+        if (uri != null && id != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            updateLayer(id) { it.copy(photoUri = uri.toString()) }
+        }
+    }
+
+    FullSheet(
+        title = draft.name.ifBlank { "Widget" },
+        subtitle = "Drag a layer on the preview to move it",
+        onClose = onBack
     ) {
-        item {
-            Text("One-Tap Complete Theme Packs", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
-        items(BuiltInThemePacks.packs) { pack ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omniGlassCard(20.dp, 0.7f)
-                    .clickable { onApplyThemePack(pack) }
-                    .padding(14.dp)
+        // ---------------------------------------------------------- preview
+        val latestDraft by rememberUpdatedState(draft)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(26.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF312E81), Color(0xFF0E7490), Color(0xFF9D174D))))
+                .padding(14.dp)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth((draft.spanCols.toFloat() / maxCols).coerceIn(0.4f, 1f))
+                    .height((draft.spanRows.coerceIn(1, 4) * 76).dp.coerceAtMost(230.dp))
             ) {
+                WidgyWidgetCanvas(
+                    config = draft.copy(tapAction = GestureAction.NONE),
+                    telemetry = telemetry,
+                    media = media,
+                    onTapAction = { _, _ -> },
+                    modifier = Modifier.fillMaxSize(),
+                    selectedLayerId = selectedId
+                )
+                // touch layer: tap picks the nearest layer, drag moves it
                 Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(pack.wallpaperColors.map { Color(it) }))
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(initial.id) {
+                            fun nearest(pos: Offset): String? = latestDraft.layers
+                                .filter { it.visible }
+                                .minByOrNull { hypot(it.xFraction * size.width - pos.x, it.yFraction * size.height - pos.y) }
+                                ?.id
+                            detectTapGestures { pos ->
+                                nearest(pos)?.let {
+                                    selectedId = it
+                                    tab = 1
+                                }
+                            }
+                        }
+                        .pointerInput(initial.id) {
+                            var dragId: String? = null
+                            detectDragGestures(
+                                onDragStart = { pos ->
+                                    dragId = latestDraft.layers
+                                        .filter { it.visible }
+                                        .minByOrNull { hypot(it.xFraction * size.width - pos.x, it.yFraction * size.height - pos.y) }
+                                        ?.id
+                                    dragId?.let { selectedId = it }
+                                },
+                                onDrag = { change, delta ->
+                                    change.consume()
+                                    val id = dragId
+                                    if (id != null) {
+                                        updateLayer(id) {
+                                            it.copy(
+                                                xFraction = (it.xFraction + delta.x / size.width).coerceIn(0f, 1f),
+                                                yFraction = (it.yFraction + delta.y / size.height).coerceIn(0f, 1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(pack.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(pack.subtitle, color = tokens.textSecondary, fontSize = 11.sp)
-                }
-                if (settings.selectedWallpaperPresetId == pack.id) {
-                    Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF4ADE80))
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            PillButton("Save & add to home", filled = true) {
+                vm.saveWidgy(draft, true)
+                vm.setStudioOpen(false)
+            }
+            PillButton("Save") {
+                vm.saveWidgy(draft, false)
+                onBack()
+            }
+            PillButton("Copy to share") {
+                clipboard.setText(AnnotatedString(studioJson.encodeToString(draft)))
+                vm.showToast("Design copied. Paste it in any chat to share.")
+            }
+            if (alreadySaved) {
+                PillButton("Delete") {
+                    vm.deleteWidgy(draft.id)
+                    onBack()
                 }
             }
         }
 
-        item {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omniGlassCard(20.dp, 0.7f)
-                    .padding(14.dp)
-            ) {
-                Text("Theme Style & Frosted Blur", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    ThemeStyle.entries.forEach { st ->
-                        FilterChip(
-                            selected = settings.themeStyle == st,
-                            onClick = { onChangeThemeStyle(st) },
-                            label = { Text(st.title, fontSize = 11.sp) }
-                        )
+        PillTabs(listOf("Layers", "Selected layer", "Widget"), tab) { tab = it }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            when (tab) {
+                // -------------------------------------------------- layers
+                0 -> {
+                    SectionCard("Add a layer") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            WidgyLayerType.entries.forEach { type ->
+                                PillButton("+ ${type.title}") {
+                                    val layer = WidgyLayer(
+                                        id = LayoutSeeder.newId("l"),
+                                        name = type.title,
+                                        type = type,
+                                        text = if (type == WidgyLayerType.TEXT) "Text" else "{time}",
+                                        widthFraction = if (type == WidgyLayerType.BAR_PROGRESS) 0.7f else 0.3f,
+                                        heightFraction = when (type) {
+                                            WidgyLayerType.BAR_PROGRESS -> 0.07f
+                                            WidgyLayerType.BAR_CHART -> 0.4f
+                                            else -> 0.5f
+                                        }
+                                    )
+                                    draft = draft.copy(layers = draft.layers + layer)
+                                    selectedId = layer.id
+                                    tab = 1
+                                }
+                            }
+                        }
+                    }
+                    SectionCard("Layers, top one is drawn last") {
+                        if (draft.layers.isEmpty()) {
+                            Text("No layers yet. Add one above.", color = Color(0xFF94A3B8), fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                        }
+                        draft.layers.asReversed().forEach { layer ->
+                            val index = draft.layers.indexOf(layer)
+                            val isSelected = layer.id == selectedId
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isSelected) Color(0x330A84FF) else Color.Transparent)
+                                    .clickable {
+                                        selectedId = layer.id
+                                        tab = 1
+                                    }
+                                    .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(layer.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(layer.type.title, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                }
+                                SmallIcon(if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) {
+                                    updateLayer(layer.id) { it.copy(visible = !it.visible) }
+                                }
+                                SmallIcon(Icons.Rounded.ArrowUpward) {
+                                    if (index < draft.layers.lastIndex) {
+                                        val list = draft.layers.toMutableList()
+                                        list.removeAt(index)
+                                        list.add(index + 1, layer)
+                                        draft = draft.copy(layers = list)
+                                    }
+                                }
+                                SmallIcon(Icons.Rounded.ArrowDownward) {
+                                    if (index > 0) {
+                                        val list = draft.layers.toMutableList()
+                                        list.removeAt(index)
+                                        list.add(index - 1, layer)
+                                        draft = draft.copy(layers = list)
+                                    }
+                                }
+                                SmallIcon(Icons.Rounded.ContentCopy) {
+                                    val copy = layer.copy(
+                                        id = LayoutSeeder.newId("l"),
+                                        name = layer.name + " copy",
+                                        xFraction = (layer.xFraction + 0.06f).coerceAtMost(1f),
+                                        yFraction = (layer.yFraction + 0.06f).coerceAtMost(1f)
+                                    )
+                                    draft = draft.copy(layers = draft.layers + copy)
+                                    selectedId = copy.id
+                                }
+                                SmallIcon(Icons.Rounded.DeleteOutline, Color(0xFFFF6B6B)) {
+                                    draft = draft.copy(layers = draft.layers.filterNot { it.id == layer.id })
+                                    if (selectedId == layer.id) selectedId = null
+                                }
+                            }
+                        }
                     }
                 }
-                Text("Glass Blur Intensity: ${settings.blurIntensity.toInt()}", color = tokens.textSecondary, fontSize = 12.sp)
-                Slider(value = settings.blurIntensity, onValueChange = onChangeBlurIntensity, valueRange = 0f..40f)
-            }
-        }
 
-        item {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .omniGlassCard(20.dp, 0.7f)
-                    .padding(14.dp)
-            ) {
-                Text("Icon Shape", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    IconShape.entries.forEach { sh ->
-                        FilterChip(
-                            selected = settings.iconShape == sh,
-                            onClick = { onChangeIconShape(sh) },
-                            label = { Text(sh.title, fontSize = 11.sp) }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-                Text("Installed 3rd-Party Icon Packs (${iconPacks.size} found)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                FilterChip(
-                    selected = settings.selectedIconPackPackage == null,
-                    onClick = { onSelectIconPack(null) },
-                    label = { Text("System Default Icons") }
-                )
-                iconPacks.forEach { pack ->
-                    FilterChip(
-                        selected = settings.selectedIconPackPackage == pack.packageName,
-                        onClick = { onSelectIconPack(pack.packageName) },
-                        label = { Text(pack.label) }
+                // ------------------------------------------ selected layer
+                1 -> if (selected == null) {
+                    Text(
+                        "Tap a layer on the preview, or pick one in Layers.",
+                        color = Color(0xFF94A3B8), fontSize = 14.sp, modifier = Modifier.padding(8.dp)
                     )
+                } else {
+                    val layer = selected
+                    val isText = layer.type == WidgyLayerType.TEXT
+                    SectionCard(layer.type.title) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = layer.name, onValueChange = { v -> updateLayer(layer.id) { it.copy(name = v.take(30)) } },
+                                label = { Text("Layer name") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                            )
+                            if (isText) {
+                                OutlinedTextField(
+                                    value = layer.text, onValueChange = { v -> updateLayer(layer.id) { it.copy(text = v) } },
+                                    label = { Text("Text") }, maxLines = 3, modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        if (isText) {
+                            Text("Live values, tap to insert", color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(start = 16.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                liveTags.forEach { tag ->
+                                    PillButton(tag.trim('{', '}').replace("_", " ")) {
+                                        updateLayer(layer.id) { it.copy(text = (it.text.trimEnd() + " " + tag).trim()) }
+                                    }
+                                }
+                            }
+                        }
+                        if (layer.type == WidgyLayerType.RING_PROGRESS || layer.type == WidgyLayerType.BAR_PROGRESS) {
+                            ChoiceRow("Shows", progressTags, layer.progressDataTag, { progressTagName(it) }) { tag ->
+                                updateLayer(layer.id) { it.copy(progressDataTag = tag) }
+                            }
+                        }
+                        if (layer.type == WidgyLayerType.PHOTO) {
+                            ClickRow("Choose photo", if (layer.photoUri == null) "No photo yet" else "Photo chosen") {
+                                photoPicker.launch(arrayOf("image/*"))
+                            }
+                        }
+                    }
+
+                    SectionCard("Look") {
+                        if (isText) {
+                            SliderRow("Text size", "${layer.fontSizeSp.toInt()}", layer.fontSizeSp, 8f..72f) { v ->
+                                updateLayer(layer.id) { it.copy(fontSizeSp = v) }
+                            }
+                            ChoiceRow("Font", WidgetFont.entries, layer.font, { it.title }) { f ->
+                                updateLayer(layer.id) { it.copy(font = f) }
+                            }
+                            SwitchRow("Bold", layer.bold) { b -> updateLayer(layer.id) { it.copy(bold = b) } }
+                            SwatchRow("Colour", layer.colorHex) { c -> updateLayer(layer.id) { it.copy(colorHex = c) } }
+                        } else {
+                            SliderRow("Width", "${(layer.widthFraction * 100).toInt()}%", layer.widthFraction, 0.04f..1f) { v ->
+                                updateLayer(layer.id) { it.copy(widthFraction = v) }
+                            }
+                            SliderRow("Height", "${(layer.heightFraction * 100).toInt()}%", layer.heightFraction, 0.03f..1f) { v ->
+                                updateLayer(layer.id) { it.copy(heightFraction = v) }
+                            }
+                            SwatchRow("Colour", layer.accentHex) { c -> updateLayer(layer.id) { it.copy(accentHex = c) } }
+                            if (layer.type == WidgyLayerType.ANALOG_CLOCK) {
+                                SwatchRow("Hands and numbers", layer.colorHex) { c -> updateLayer(layer.id) { it.copy(colorHex = c) } }
+                            }
+                            if (layer.type == WidgyLayerType.SHAPE || layer.type == WidgyLayerType.PHOTO) {
+                                SliderRow("Round corners", "${layer.cornerRadiusDp.toInt()}", layer.cornerRadiusDp, 0f..80f) { v ->
+                                    updateLayer(layer.id) { it.copy(cornerRadiusDp = v) }
+                                }
+                            }
+                        }
+                        SliderRow("Turn", "${layer.rotation.toInt()}°", layer.rotation, -180f..180f) { v ->
+                            updateLayer(layer.id) { it.copy(rotation = v) }
+                        }
+                        SliderRow("See-through", "${(layer.opacity * 100).toInt()}%", layer.opacity, 0.05f..1f) { v ->
+                            updateLayer(layer.id) { it.copy(opacity = v) }
+                        }
+                    }
+
+                    SectionCard("Position") {
+                        SliderRow("Left to right", "${(layer.xFraction * 100).toInt()}%", layer.xFraction, 0f..1f) { v ->
+                            updateLayer(layer.id) { it.copy(xFraction = v) }
+                        }
+                        SliderRow("Top to bottom", "${(layer.yFraction * 100).toInt()}%", layer.yFraction, 0f..1f) { v ->
+                            updateLayer(layer.id) { it.copy(yFraction = v) }
+                        }
+                    }
+
+                    SectionCard("When tapped") {
+                        ChoiceRow(null, GestureAction.entries, layer.tapAction, { it.title }) { action ->
+                            updateLayer(layer.id) { it.copy(tapAction = action) }
+                            if (action == GestureAction.OPEN_APP) pickAppFor = layer.id
+                        }
+                        if (layer.tapAction == GestureAction.OPEN_APP) {
+                            ClickRow("App", value = apps.firstOrNull { it.packageName == layer.tapPackage }?.displayName ?: "Choose") {
+                                pickAppFor = layer.id
+                            }
+                        }
+                    }
+                }
+
+                // -------------------------------------------------- widget
+                else -> {
+                    SectionCard("Name and size") {
+                        Column(Modifier.padding(12.dp)) {
+                            OutlinedTextField(
+                                value = draft.name, onValueChange = { draft = draft.copy(name = it.take(40)) },
+                                label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        ChoiceRow("Width in cells", (1..maxCols).toList(), draft.spanCols.coerceIn(1, maxCols), { "$it" }) {
+                            draft = draft.copy(spanCols = it)
+                        }
+                        ChoiceRow("Height in cells", (1..4).toList(), draft.spanRows.coerceIn(1, 4), { "$it" }) {
+                            draft = draft.copy(spanRows = it)
+                        }
+                    }
+                    SectionCard("Background") {
+                        ChoiceRow(null, WidgyBackgroundStyle.entries, draft.backgroundStyle, { it.title }) {
+                            draft = draft.copy(backgroundStyle = it)
+                        }
+                        if (draft.backgroundStyle != WidgyBackgroundStyle.TRANSPARENT_CROP) {
+                            SwatchRow("Colour", draft.bgColorHex) { draft = draft.copy(bgColorHex = it) }
+                        }
+                        if (draft.backgroundStyle == WidgyBackgroundStyle.GRADIENT) {
+                            SwatchRow("Second colour", draft.bgGradientEndHex) { draft = draft.copy(bgGradientEndHex = it) }
+                        }
+                        if (draft.backgroundStyle == WidgyBackgroundStyle.GLASS) {
+                            SliderRow("Glass strength", "${(draft.backgroundOpacity * 100).toInt()}%", draft.backgroundOpacity, 0.05f..0.95f) {
+                                draft = draft.copy(backgroundOpacity = it)
+                            }
+                        }
+                        SliderRow("Round corners", "${draft.cornerRadiusDp.toInt()}", draft.cornerRadiusDp, 0f..44f) {
+                            draft = draft.copy(cornerRadiusDp = it)
+                        }
+                    }
+                    SectionCard("When the widget is tapped") {
+                        ChoiceRow(null, GestureAction.entries, draft.tapAction, { it.title }) { action ->
+                            draft = draft.copy(tapAction = action)
+                            if (action == GestureAction.OPEN_APP) pickAppFor = "widget"
+                        }
+                        if (draft.tapAction == GestureAction.OPEN_APP) {
+                            ClickRow("App", value = apps.firstOrNull { it.packageName == draft.tapPackage }?.displayName ?: "Choose") {
+                                pickAppFor = "widget"
+                            }
+                        }
+                    }
                 }
             }
+            Spacer(Modifier.height(30.dp))
         }
+    }
+
+    val target = pickAppFor
+    if (target != null) {
+        AppPickerDialog(
+            title = "Open which app?",
+            apps = apps.filterNot { it.isHidden },
+            vm = vm,
+            onDismiss = { pickAppFor = null },
+            onPick = { app ->
+                if (target == "widget") draft = draft.copy(tapPackage = app.packageName)
+                else updateLayer(target) { it.copy(tapPackage = app.packageName) }
+                pickAppFor = null
+            }
+        )
     }
 }
