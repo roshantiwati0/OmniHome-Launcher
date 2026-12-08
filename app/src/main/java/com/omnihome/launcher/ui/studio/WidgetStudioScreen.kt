@@ -1,6 +1,7 @@
 package com.omnihome.launcher.ui.studio
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -133,6 +134,8 @@ fun WidgetStudioScreen(vm: MainViewModel, settings: LauncherSettings) {
     var editing by remember { mutableStateOf<WidgyWidgetConfig?>(null) }
     var importing by remember { mutableStateOf(false) }
     val current = editing
+    // Back in the editor returns to the list of designs, not all the way home
+    BackHandler(enabled = current != null) { editing = null }
 
     if (current == null) {
         FullSheet(

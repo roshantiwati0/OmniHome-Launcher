@@ -33,6 +33,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -253,6 +254,7 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
     var tabId by rememberSaveable { mutableStateOf("all") }
     var menuOpen by remember { mutableStateOf(false) }
     val close = { vm.setDrawerOpen(false) }
+    BackHandler(enabled = menuOpen || query.isNotEmpty()) { if (menuOpen) menuOpen = false else query = "" }
 
     val visible = remember(apps) { apps.filter { !it.isHidden } }
     val tabs = settings.drawerTabs.ifEmpty { defaultDrawerTabs() }

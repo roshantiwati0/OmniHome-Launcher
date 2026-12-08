@@ -1,6 +1,7 @@
 package com.omnihome.launcher.ui.settings
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -153,6 +154,8 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
     var tab by remember { mutableIntStateOf(0) }
     var changingPin by remember { mutableStateOf(false) }
     var askReset by remember { mutableStateOf(false) }
+    // Back steps to the first tab before it closes Settings
+    BackHandler(enabled = tab != 0) { tab = 0 }
     val mode = settings.homeMode
     val gridMode = mode == HomeMode.GRID || mode == HomeMode.IOS
     val layout = if (mode == HomeMode.IOS) settings.ios else settings.nova

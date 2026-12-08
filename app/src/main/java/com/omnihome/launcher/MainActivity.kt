@@ -455,6 +455,16 @@ private fun LauncherRoot(
                 }
             }
 
+            // Declared after the home screen so it wins over the home's own Back handling:
+            // with something open on top, Back closes that one thing and nothing else.
+            val menuOpen = vm.appMenu.collectAsState().value != null || vm.widgetMenu.collectAsState().value != null
+            val editorOpen = vm.editingAppKey.collectAsState().value != null ||
+                vm.editingWidgetId.collectAsState().value != null || vm.widgetPickerTarget.collectAsState().value != null
+            BackHandler(
+                enabled = menuOpen || editorOpen || drawerOpen || searchOpen || controlCenterOpen || studioOpen ||
+                    settingsOpen || homeMenuOpen || openFolderId != null || lockedApp != null || vaultPrompt || vaultOpen
+            ) { vm.onBackPressed() }
+
             if (settings.dynamicIslandEnabled && (mode == HomeMode.IOS || settings.dynamicIslandAllModes)) {
                 IslandLayer(vm, Modifier.statusBarsPadding())
             }
