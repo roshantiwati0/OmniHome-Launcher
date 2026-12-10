@@ -155,6 +155,15 @@ private fun IosHomeContent(vm: MainViewModel, baseSettings: LauncherSettings, ap
             pagerState.animateScrollToPage(leading + firstVisiblePage)
         }
     }
+    LaunchedEffect(Unit) {
+        vm.editHomeEvents.collect {
+            val desk = pagerState.currentPage - leading
+            if (desk !in 0 until layout.pageCount) {
+                pagerState.animateScrollToPage(leading + firstVisiblePage)
+            }
+            ui.editMode = true
+        }
+    }
     LaunchedEffect(hiddenPages, ui.editMode) {
         if (!ui.editMode) {
             val desk = pagerState.currentPage - leading
@@ -196,7 +205,7 @@ private fun IosHomeContent(vm: MainViewModel, baseSettings: LauncherSettings, ap
             trailingPages = trailing,
             iosStyle = true,
             topReserve = 46.dp,
-            onEmptyLongPress = { ui.editMode = true },
+            onEmptyLongPress = { vm.setHomeMenuOpen(true) },
             onSwipeUp = { hit ->
                 // a swipe up on a stack turns it to its next widget
                 val real = hit?.let { h -> layout.items.firstOrNull { it.id == h.id } }
@@ -206,7 +215,7 @@ private fun IosHomeContent(vm: MainViewModel, baseSettings: LauncherSettings, ap
                     vm.executeGesture(settings.gestures.swipeUp, "swipeUp")
                 }
             },
-            onItemSwipeDown = { item ->
+            onItemSwipeDown = { item, _ ->
                 val real = layout.items.firstOrNull { it.id == item.id }
                 if (real != null && real.type == GridItemType.WIDGET && stackMembers(settings, real.ref).size > 1) {
                     prevInStack(real.ref)
@@ -287,6 +296,14 @@ private fun IosHomeContent(vm: MainViewModel, baseSettings: LauncherSettings, ap
                 onCustomize = { customizing = true },
                 onEditPages = { editingPages = true },
                 onWallpaper = { IosRuntime.wallpaperPickerOpen = true },
+                onSettings = {
+                    ui.editMode = false
+                    vm.setSettingsOpen(true)
+                },
+                onChangeStyle = {
+                    ui.editMode = false
+                    vm.setStylePickerOpen(true)
+                },
                 onDone = { ui.editMode = false },
                 modifier = Modifier.fillMaxWidth()
             )

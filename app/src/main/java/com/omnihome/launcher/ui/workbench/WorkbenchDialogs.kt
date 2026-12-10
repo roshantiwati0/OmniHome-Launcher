@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -59,8 +60,110 @@ import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 
 @Composable
+fun AccessibilitySplitPromptDialog(
+    appNames: List<String>,
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalOmniTokens.current
+    val pairLabel = if (appNames.size >= 2) "${appNames[0]} and ${appNames[1]}" else "these two apps"
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(26.dp))
+                .background(Color(0xF5141824))
+                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(26.dp))
+                .padding(20.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(tokens.accent.copy(alpha = 0.22f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CallSplit,
+                        contentDescription = null,
+                        tint = tokens.accent
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Allow split-screen helper",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Needed to open $pairLabel side by side without Developer options.",
+                        color = Color(0xAAFFFFFF),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x14FFFFFF))
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = "Why OmniHome asks for Accessibility:",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "• After opening the first app, OmniHome triggers Android's split-screen toggle and places the second app beside it.\n" +
+                        "• OmniHome never reads text, passwords or what appears inside your apps.\n" +
+                        "• Turn on OmniHome in Accessibility, press Back to return here, and your split pair will open automatically.",
+                    color = Color(0xCCFFFFFF),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Not now", color = Color.White)
+                }
+                Button(
+                    onClick = onAllow,
+                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Allow")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun FreeformGuideDialog(
     capability: FreeformCapability,
+    canSplitFirstTwo: Boolean = false,
+    onSplitFirstTwo: (() -> Unit)? = null,
     onRefresh: () -> Unit,
     onDismiss: (dontAskAgain: Boolean) -> Unit
 ) {
@@ -147,6 +250,23 @@ fun FreeformGuideDialog(
             }
 
             Spacer(Modifier.height(16.dp))
+
+            if (canSplitFirstTwo && onSplitFirstTwo != null) {
+                OutlinedButton(
+                    onClick = onSplitFirstTwo,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CallSplit,
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open the first two in split screen", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -396,9 +516,10 @@ fun WorkbenchAppPickerDialog(
 ) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(apps, query) {
+        val base = apps.filterNot { it.isVirtualSettings }
         val q = query.trim().lowercase()
-        if (q.isEmpty()) apps
-        else apps.filter { it.displayName.lowercase().contains(q) }
+        if (q.isEmpty()) base
+        else base.filter { it.displayName.lowercase().contains(q) }
     }
     Dialog(onDismissRequest = onDismiss) {
         Column(

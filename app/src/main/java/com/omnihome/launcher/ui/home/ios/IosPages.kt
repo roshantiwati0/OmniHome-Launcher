@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -57,6 +58,8 @@ import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.NotificationBadge
+import com.omnihome.launcher.ui.components.executeLauncherPageHit
+import com.omnihome.launcher.ui.components.matchLauncherPages
 import com.omnihome.launcher.ui.home.AddWidgetButton
 import com.omnihome.launcher.ui.home.WidgetColumn
 import kotlinx.coroutines.launch
@@ -128,6 +131,7 @@ fun IosTodayView(vm: MainViewModel, settings: LauncherSettings, apps: List<AppEn
                                     showLabel = true,
                                     shape = IosIconShape,
                                     onClick = { vm.launchApp(app) },
+                                    onClickWithBounds = { rect -> vm.launchApp(app, rect) },
                                     onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
                                 )
                             }
@@ -243,13 +247,23 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                             .clickable { stopSearch() }
                             .padding(horizontal = 10.dp, vertical = 10.dp)
                     )
-                } else {
-                    Spacer(Modifier.width(8.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x47FFFFFF))
+                        .clickable { vm.setSettingsOpen(true) }
+                ) {
+                    Icon(Icons.Rounded.Settings, "OmniHome Settings", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
 
             if (searching) {
                 val q = query.trim()
+                val pageHits = remember(q) { matchLauncherPages(q) }
                 // header letters are Char rows, apps are AppEntry rows
                 val rows = remember(visible, q) {
                     val out = ArrayList<Any>()
@@ -282,6 +296,43 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                         contentPadding = PaddingValues(start = 18.dp, end = 30.dp, bottom = 120.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (pageHits.isNotEmpty()) {
+                            items(pageHits.size, key = { i -> "page_${pageHits[i].kind}" }) { i ->
+                                val hit = pageHits[i]
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            stopSearch()
+                                            executeLauncherPageHit(hit.kind, vm)
+                                        }
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x3DFFFFFF))
+                                    ) {
+                                        Icon(hit.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            hit.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                                            style = TextStyle(shadow = LabelShadow), maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            hit.subtitle, color = Color(0xCCFFFFFF), fontSize = 12.sp,
+                                            style = TextStyle(shadow = LabelShadow), maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         items(rows.size, key = { i -> (rows[i] as? AppEntry)?.key ?: "letter_${rows[i]}" }) { i ->
                             val row = rows[i]
                             if (row is AppEntry) {
@@ -295,7 +346,7 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                                 )
                             }
                         }
-                        if (rows.isEmpty()) {
+                        if (rows.isEmpty() && pageHits.isEmpty()) {
                             item(key = "none") {
                                 Text(
                                     "No apps found", color = Color(0xCCFFFFFF), fontSize = 15.sp,
@@ -391,6 +442,7 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                             labelColor = pal.text,
                             shape = IosIconShape,
                             onClick = { vm.launchApp(app) },
+                            onClickWithBounds = { rect -> vm.launchApp(app, rect) },
                             onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
                         )
                     }
@@ -413,7 +465,7 @@ private fun LibraryListRow(app: AppEntry, vm: MainViewModel) {
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { vm.launchApp(app) },
+                onClick = { vm.launchApp(app, bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))
@@ -502,7 +554,7 @@ private fun PodBigIcon(app: AppEntry?, size: Dp, settings: LauncherSettings, vm:
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { vm.launchApp(app) },
+                onClick = { vm.launchApp(app, bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))

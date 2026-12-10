@@ -90,6 +90,8 @@ enum class AppCategory(val title: String, val iosTitle: String) {
     OTHER("Other", "Other")
 }
 
+const val OMNI_SETTINGS_ACTIVITY = "com.omnihome.launcher.OmniSettingsVirtual"
+
 /** Runtime view of one launchable activity plus what the user changed about it. */
 data class AppEntry(
     val packageName: String,
@@ -118,6 +120,8 @@ data class AppEntry(
     val key: String get() = if (isWorkProfile) "$packageName/$activityName#w$userSerialNumber" else "$packageName/$activityName"
     val displayName: String
         get() = customLabel?.takeIf { it.isNotBlank() } ?: label
+    val isVirtualSettings: Boolean
+        get() = activityName == OMNI_SETTINGS_ACTIVITY
 }
 
 @Serializable
@@ -648,7 +652,8 @@ data class LauncherSettings(
     val allowLandscape: Boolean = false,
     val searchEngine: WebSearchEngine = WebSearchEngine.GOOGLE,
     val todoLists: Map<String, List<TodoItem>> = emptyMap(),
-    val hideNotificationPreviews: Boolean = false
+    val hideNotificationPreviews: Boolean = false,
+    val shownStyleHints: List<String> = emptyList()
 )
 
 fun defaultWidgyTemplates(): List<WidgyWidgetConfig> = listOf(

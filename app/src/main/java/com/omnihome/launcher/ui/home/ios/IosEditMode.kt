@@ -268,13 +268,15 @@ private fun EditPill(modifier: Modifier = Modifier, onClick: () -> Unit, content
     ) { content() }
 }
 
-/** Top bar of jiggle mode: Edit menu and plus on the left, Done on the right. */
+/** Top bar of jiggle mode: Edit menu and plus on the left, Done on the right, plus quick Settings & Change style actions. */
 @Composable
 fun IosEditBar(
     onAddWidget: () -> Unit,
     onCustomize: () -> Unit,
     onEditPages: () -> Unit,
     onWallpaper: () -> Unit,
+    onSettings: () -> Unit,
+    onChangeStyle: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -290,8 +292,27 @@ fun IosEditBar(
                 Icon(Icons.Rounded.Add, "Add widget", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.weight(1f))
+            EditPill(onClick = onSettings) {
+                Icon(Icons.Rounded.Settings, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Settings", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(6.dp))
             EditPill(onClick = onDone) {
                 Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EditPill(onClick = onChangeStyle) {
+                Icon(Icons.Rounded.Style, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Change style", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            EditPill(onClick = onEditPages) {
+                Icon(Icons.Rounded.ViewCarousel, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Pages", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         if (menuOpen) {
@@ -319,6 +340,15 @@ fun IosEditBar(
                 MenuRow(Icons.Rounded.Wallpaper, "Wallpaper") {
                     menuOpen = false
                     onWallpaper()
+                }
+                MenuDivider()
+                MenuRow(Icons.Rounded.Style, "Change style") {
+                    menuOpen = false
+                    onChangeStyle()
+                }
+                MenuRow(Icons.Rounded.Settings, "Settings") {
+                    menuOpen = false
+                    onSettings()
                 }
             }
         }

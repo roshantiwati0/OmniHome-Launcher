@@ -30,8 +30,10 @@ import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -78,6 +80,7 @@ import com.omnihome.launcher.data.model.GestureAction
 import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.services.OmniNotificationListenerService
+import com.omnihome.launcher.ui.components.AppCloseAnimStyle
 import com.omnihome.launcher.ui.components.AppEditDialog
 import com.omnihome.launcher.ui.components.AppMenuOverlay
 import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
@@ -88,7 +91,11 @@ import com.omnihome.launcher.ui.components.EdgePanelOverlay
 import com.omnihome.launcher.ui.components.FolderOverlay
 import com.omnihome.launcher.ui.components.HapticsLevel
 import com.omnihome.launcher.ui.components.LocalOmniMotion
+import com.omnihome.launcher.ui.components.LocalOmniPulsingAppKey
+import com.omnihome.launcher.ui.components.OmniMotion
 import com.omnihome.launcher.ui.components.PinPromptOverlay
+import com.omnihome.launcher.ui.components.StyleHintCardOverlay
+import com.omnihome.launcher.ui.components.StylePickerOverlay
 import com.omnihome.launcher.ui.drawer.AppDrawerOverlay
 import com.omnihome.launcher.ui.drawer.HiddenAppsOverlay
 import com.omnihome.launcher.ui.drawer.SearchOverlay
@@ -270,6 +277,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onPause() {
         isActivityResumed = false
+        vm.onActivityPaused()
         syncShakeSensor()
         super.onPause()
     }
@@ -663,12 +671,15 @@ private fun LauncherRoot(
     val studioOpen by vm.isStudioOpen.collectAsState()
     val settingsOpen by vm.isSettingsOpen.collectAsState()
     val homeMenuOpen by vm.isHomeMenuOpen.collectAsState()
+    val stylePickerOpen by vm.isStylePickerOpen.collectAsState()
+    val activeStyleHint by vm.activeStyleHint.collectAsState()
     val openFolderId by vm.openFolderId.collectAsState()
     val workbenchOpen by vm.isWorkbenchOpen.collectAsState()
     val workbenchDraft by vm.workbenchDraft.collectAsState()
     val edgePanelOpen by vm.isEdgePanelOpen.collectAsState()
     val lockPageOpen by vm.isLockPageOpen.collectAsState()
     val appLaunchTransition by vm.appLaunchTransition.collectAsState()
+    val pulsingAppKey by vm.pulsingAppKey.collectAsState()
     val lockedApp by vm.lockedAppPending.collectAsState()
     val vaultPrompt by vm.vaultPrompt.collectAsState()
     val vaultOpen by vm.hiddenVaultOpen.collectAsState()
@@ -676,6 +687,7 @@ private fun LauncherRoot(
     val mediaState by vm.mediaState.collectAsState()
     val notifications by vm.notifications.collectAsState()
     val toast by vm.toastMessage.collectAsState()
+    val resumeTick by vm.resumeTick.collectAsState()
     val mode = settings.homeMode
     val motion = LocalOmniMotion.current
     val tokens = LocalOmniTokens.current
@@ -696,7 +708,7 @@ private fun LauncherRoot(
     LaunchedEffect(settings.allowLandscape) { onAllowLandscape(settings.allowLandscape) }
 
     val blurWanted = (drawerOpen && mode == HomeMode.GRID) || searchOpen || controlCenterOpen ||
-        homeMenuOpen || openFolderId != null || edgePanelOpen
+        homeMenuOpen || stylePickerOpen || activeStyleHint != null || openFolderId != null || edgePanelOpen || workbenchOpen
     LaunchedEffect(blurWanted, settings.blurIntensity) { onBlur(blurWanted, settings.blurIntensity) }
 
     // with Control Center switched off, the same gesture opens the phone's own quick settings
@@ -712,7 +724,7 @@ private fun LauncherRoot(
             workbenchOpen || lockPageOpen -> 0.92f
             appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && !motion.reduceMotion -> {
                 when (motion.appLaunchAnim) {
-                    AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP -> 1.08f
+                    AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP, AppLaunchAnimStyle.IOS_ZOOM, AppLaunchAnimStyle.ZOOM -> 1.08f
                     else -> 0.94f
                 }
             }
@@ -730,6 +742,46 @@ private fun LauncherRoot(
         animationSpec = tween(durationMillis = if (motion.reduceMotion) 0 else 220),
         label = "home_fade_back"
     )
+    val returnScale = remember { Animatable(1f) }
+    val returnAlpha = remember { Animatable(1f) }
+    val returnOffsetY = remember { Animatable(0f) }
+
+    LaunchedEffect(appLaunchTransition?.token, appLaunchTransition?.isOpening) {
+        val tr = appLaunchTransition
+        if (tr != null && !tr.isOpening && !motion.reduceMotion) {
+            when (motion.appCloseAnim) {
+                AppCloseAnimStyle.ZOOM_IN -> {
+                    returnScale.snapTo(1.08f)
+                    returnAlpha.snapTo(0.80f)
+                    returnOffsetY.snapTo(0f)
+                    launch { returnScale.animateTo(1f, motion.spatialSpring()) }
+                    launch { returnAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
+                }
+                AppCloseAnimStyle.FADE -> {
+                    returnScale.snapTo(1f)
+                    returnAlpha.snapTo(0.25f)
+                    returnOffsetY.snapTo(0f)
+                    returnAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260)))
+                }
+                AppCloseAnimStyle.SLIDE_DOWN -> {
+                    returnScale.snapTo(1f)
+                    returnAlpha.snapTo(0.45f)
+                    returnOffsetY.snapTo(-48f)
+                    launch { returnOffsetY.animateTo(0f, motion.spatialSpring()) }
+                    launch { returnAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
+                }
+                AppCloseAnimStyle.NONE -> {
+                    returnScale.snapTo(1f)
+                    returnAlpha.snapTo(1f)
+                    returnOffsetY.snapTo(0f)
+                }
+            }
+        } else {
+            returnScale.snapTo(1f)
+            returnAlpha.snapTo(1f)
+            returnOffsetY.snapTo(0f)
+        }
+    }
     val homePivot = appLaunchTransition?.let { TransformOrigin(it.anchorX, it.anchorY) } ?: TransformOrigin.Center
 
     Box(Modifier.fillMaxSize()) {
@@ -745,15 +797,18 @@ private fun LauncherRoot(
         }
 
         if (settings.onboardingDone) {
+            CompositionLocalProvider(LocalOmniPulsingAppKey provides pulsingAppKey) {
             // the four styles keep separate state, so each one is its own subtree
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         transformOrigin = homePivot
-                        scaleX = homeScale
-                        scaleY = homeScale
-                        alpha = homeAlpha
+                        val totalScale = homeScale * returnScale.value
+                        scaleX = totalScale
+                        scaleY = totalScale
+                        alpha = (homeAlpha * returnAlpha.value).coerceIn(0f, 1f)
+                        translationY = returnOffsetY.value
                     }
             ) {
                 if (settings.oneHandMode) {
@@ -812,8 +867,8 @@ private fun LauncherRoot(
                 vm.editingWidgetId.collectAsState().value != null || vm.widgetPickerTarget.collectAsState().value != null
             BackHandler(
                 enabled = menuOpen || editorOpen || drawerOpen || searchOpen || controlCenterOpen || studioOpen ||
-                    settingsOpen || homeMenuOpen || openFolderId != null || lockedApp != null || vaultPrompt || vaultOpen ||
-                    workbenchOpen || edgePanelOpen || lockPageOpen
+                    settingsOpen || homeMenuOpen || stylePickerOpen || activeStyleHint != null || openFolderId != null ||
+                    lockedApp != null || vaultPrompt || vaultOpen || workbenchOpen || edgePanelOpen || lockPageOpen
             ) { vm.onBackPressed() }
 
             if (settings.dynamicIslandEnabled && (mode == HomeMode.IOS || settings.dynamicIslandAllModes)) {
@@ -845,7 +900,7 @@ private fun LauncherRoot(
                 appMap = appMap,
                 todoItems = settings.todoItems,
                 onUpdateConfig = { cfg -> vm.updateSettings { it.copy(edgePanel = cfg) } },
-                onLaunchApp = { vm.launchApp(it) },
+                onLaunchApp = { app, rect -> vm.launchApp(app, rect) },
                 onLoadShortcuts = { vm.loadShortcuts(it) },
                 onStartShortcut = { vm.startShortcut(it) },
                 onAddTodo = { vm.addTodo(it) },
@@ -876,6 +931,8 @@ private fun LauncherRoot(
                     savedSets = settings.workbenchSets,
                     recentSets = recentWorkbenchSets,
                     guideShown = settings.workbenchGuideShown,
+                    resumeTick = resumeTick,
+                    onRequestAccessibility = { vm.requestPermission("accessibility") },
                     onUpdateDraft = { vm.updateWorkbenchDraft(it) },
                     onSaveSet = { name, set -> vm.saveWorkbenchSet(name, set) },
                     onRenameSet = { id, name -> vm.renameWorkbenchSet(id, name) },
@@ -914,6 +971,30 @@ private fun LauncherRoot(
                 )
             }
             if (homeMenuOpen) HomeMenuSheet(vm, settings)
+            if (stylePickerOpen) {
+                StylePickerOverlay(
+                    currentMode = mode,
+                    onPick = { vm.setHomeMode(it) },
+                    onDismiss = { vm.setStylePickerOpen(false) }
+                )
+            }
+            val hintMode = activeStyleHint
+            if (hintMode != null) {
+                StyleHintCardOverlay(
+                    mode = hintMode,
+                    onGotIt = { vm.dismissStyleHint() },
+                    onOpenSettings = {
+                        vm.dismissStyleHint()
+                        val catId = when (hintMode) {
+                            HomeMode.GRID -> "style_nova"
+                            HomeMode.SMART -> "style_smart"
+                            HomeMode.WAVE -> "style_wave"
+                            HomeMode.IOS -> "style_ios"
+                        }
+                        vm.openSettingsCategory(catId)
+                    }
+                )
+            }
             if (controlCenterOpen && settings.controlCenterEnabled) ControlCenterSheet(vm, settings)
             if (settingsOpen) SuperSettingsScreen(vm, settings)
             if (studioOpen) WidgetStudioScreen(vm, settings)
@@ -949,6 +1030,7 @@ private fun LauncherRoot(
                         { onBiometric("Hidden apps") { vm.unlockHiddenVault() } }
                     } else null
                 )
+            }
             }
         } else {
             OnboardingScreen(vm, settings)

@@ -8,53 +8,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,8 +28,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -74,13 +44,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.palette.graphics.Palette
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.services.OmniAccessibilityService
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.LocalOmniMotion
 import com.omnihome.launcher.ui.components.OmniHapticKind
 import com.omnihome.launcher.ui.components.OmniMotion
 import com.omnihome.launcher.ui.components.rememberOmniHaptic
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -91,6 +67,29 @@ private data class ActiveWorkbenchDrag(
 )
 
 @Composable
+private fun rememberAppCardColor(app: AppEntry?, fallback: Color): Color {
+    val color by produceState(initialValue = fallback, key1 = app?.key) {
+        val icon = app?.icon
+        if (icon == null) {
+            value = fallback
+        } else {
+            val extracted = withContext(Dispatchers.Default) {
+                runCatching {
+                    val bmp = icon.asAndroidBitmap()
+                    val palette = Palette.from(bmp).maximumColorCount(12).generate()
+                    val rgb = palette.vibrantSwatch?.rgb
+                        ?: palette.mutedSwatch?.rgb
+                        ?: palette.dominantSwatch?.rgb
+                    rgb?.let { Color(it) }
+                }.getOrNull()
+            }
+            value = extracted?.let { lerp(it, Color(0xFF0E1422), 0.56f) } ?: fallback
+        }
+    }
+    return color
+}
+
+@Composable
 fun WorkbenchScreen(
     apps: List<AppEntry>,
     appMap: Map<String, AppEntry>,
@@ -98,6 +97,8 @@ fun WorkbenchScreen(
     savedSets: List<WorkbenchSet>,
     recentSets: List<WorkbenchSet>,
     guideShown: Boolean,
+    resumeTick: Int = 0,
+    onRequestAccessibility: () -> Unit = {},
     onUpdateDraft: (WorkbenchSet) -> Unit,
     onSaveSet: (name: String, set: WorkbenchSet) -> Unit,
     onRenameSet: (id: String, name: String) -> Unit,
@@ -114,13 +115,17 @@ fun WorkbenchScreen(
     val motion = LocalOmniMotion.current
     val haptic = rememberOmniHaptic()
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
 
     var capability by remember { mutableStateOf(WorkbenchLauncher.inspectCapability(context)) }
     var showGuideDialog by remember { mutableStateOf(false) }
+    var accessibilityPromptApps by remember { mutableStateOf<List<String>?>(null) }
+    var pendingAutoLaunchSet by remember { mutableStateOf<WorkbenchSet?>(null) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<WorkbenchSet?>(null) }
     var showSavedSetsDialog by remember { mutableStateOf(false) }
     var showAppPickerForSlot by remember { mutableStateOf<Int?>(null) }
+    var cardMenuSlot by remember { mutableStateOf<Int?>(null) }
     var showBrowseAllDialog by remember { mutableStateOf(false) }
 
     var workspaceBounds by remember { mutableStateOf(Rect.Zero) }
@@ -131,16 +136,13 @@ fun WorkbenchScreen(
     val workspaceBoundsState by rememberUpdatedState(workspaceBounds)
     val slotBoundsState by rememberUpdatedState(slotBoundsMap)
 
-    LaunchedEffect(Unit) {
-        capability = WorkbenchLauncher.inspectCapability(context)
-    }
-
     val stripApps = remember(apps) {
-        apps.sortedWith(
-            compareByDescending<AppEntry> { it.lastUsed }
-                .thenByDescending { it.usageScore }
-                .thenBy { it.displayName.lowercase() }
-        ).take(28)
+        apps.filterNot { it.isVirtualSettings }
+            .sortedWith(
+                compareByDescending<AppEntry> { it.lastUsed }
+                    .thenByDescending { it.usageScore }
+                    .thenBy { it.displayName.lowercase() }
+            ).take(24)
     }
 
     val dragOutsideWorkspace = remember(activeDrag, workspaceBounds) {
@@ -199,8 +201,45 @@ fun WorkbenchScreen(
         onUpdateDraft(current.copy(appKeys = mutable))
     }
 
+    fun reportResult(result: WorkbenchLaunchResult, setUsed: WorkbenchSet) {
+        when (result) {
+            is WorkbenchLaunchResult.SplitLaunched -> {
+                haptic(OmniHapticKind.SUCCESS)
+                if (result.splitToggleWorked) {
+                    onShowMessage("Opened ${result.appA} & ${result.appB} in split screen")
+                } else {
+                    onShowMessage("Started ${result.appA} & ${result.appB}; split toggle was declined by Android")
+                }
+            }
+            is WorkbenchLaunchResult.FreeformLaunched -> {
+                haptic(OmniHapticKind.SUCCESS)
+                onShowMessage("Opened ${result.launchedCount}/${result.requestedCount} windows")
+            }
+            is WorkbenchLaunchResult.NeedsAccessibility -> {
+                pendingAutoLaunchSet = setUsed
+                accessibilityPromptApps = result.apps.map { it.displayName }
+            }
+            is WorkbenchLaunchResult.NeedsFreeformForMulti -> {
+                showGuideDialog = true
+                onShowMessage(
+                    if (result.isFloating) "Enable Developer options for Floating window, or open the first two in split screen"
+                    else "Enable Developer options for ${result.apps.size}-app windows, or open the first two in split screen"
+                )
+            }
+            is WorkbenchLaunchResult.AdjacentFallbackLaunched -> {
+                onShowMessage("Opened ${result.launchedCount} apps side-by-side")
+                if (result.showGuide && !guideShown) showGuideDialog = true
+            }
+            is WorkbenchLaunchResult.FirstAppFallback -> {
+                onShowMessage(if (result.showGuide) "Multi-window unavailable - opened ${result.appLabel}" else "Opened ${result.appLabel}")
+                if (result.showGuide && !guideShown) showGuideDialog = true
+            }
+            is WorkbenchLaunchResult.Failed -> onShowMessage(result.reason)
+        }
+    }
+
     fun handleLaunch(targetSet: WorkbenchSet = activeSet) {
-        val resolved = targetSet.appKeys.mapNotNull { appMap[it] }
+        val resolved = targetSet.appKeys.mapNotNull { appMap[it] }.filterNot { it.isVirtualSettings }
         if (resolved.isEmpty()) {
             onShowMessage("Add apps to Workbench first")
             return
@@ -208,35 +247,49 @@ fun WorkbenchScreen(
         val cap = WorkbenchLauncher.inspectCapability(context)
         capability = cap
         onMarkSetLaunched(targetSet)
-        when (val result = WorkbenchLauncher.launchSet(
-            context = context,
-            apps = resolved,
-            layout = targetSet.layout,
-            splitX = targetSet.splitX,
-            splitY = targetSet.splitY,
-            floatingRect = targetSet.floatingRect
-        )) {
-            is WorkbenchLaunchResult.FreeformLaunched -> {
-                haptic(OmniHapticKind.SUCCESS)
-                onShowMessage("Launched ${result.launchedCount}/${result.requestedCount} windows")
-            }
-            is WorkbenchLaunchResult.AdjacentFallbackLaunched -> {
-                onShowMessage("Opened ${result.launchedCount} apps side-by-side (freeform windows off)")
-                if (result.showGuide && !guideShown) showGuideDialog = true
-            }
-            is WorkbenchLaunchResult.FirstAppFallback -> {
-                onShowMessage("Freeform off on this phone - opened ${result.appLabel}")
-                if (result.showGuide && !guideShown) showGuideDialog = true
-            }
-            is WorkbenchLaunchResult.Failed -> onShowMessage(result.reason)
+        scope.launch {
+            val result = WorkbenchLauncher.launchSet(
+                context = context,
+                apps = resolved,
+                layout = targetSet.layout,
+                splitX = targetSet.splitX,
+                splitY = targetSet.splitY,
+                floatingRect = targetSet.floatingRect
+            )
+            reportResult(result, targetSet)
         }
     }
+
+    fun handleLaunchFirstTwoSplit(targetSet: WorkbenchSet = activeSet) {
+        val resolved = targetSet.appKeys.mapNotNull { appMap[it] }.filterNot { it.isVirtualSettings }
+        if (resolved.size < 2) {
+            onShowMessage("Pick at least 2 apps for split screen")
+            return
+        }
+        showGuideDialog = false
+        onMarkSetLaunched(targetSet)
+        scope.launch {
+            val result = WorkbenchLauncher.launchFirstTwoInSplitScreen(context, resolved)
+            reportResult(result, targetSet)
+        }
+    }
+
+    LaunchedEffect(resumeTick) {
+        capability = WorkbenchLauncher.inspectCapability(context)
+        val pending = pendingAutoLaunchSet
+        if (pending != null && OmniAccessibilityService.isConnected()) {
+            pendingAutoLaunchSet = null
+            accessibilityPromptApps = null
+            handleLaunch(pending)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xEE090D16), Color(0xE8101829), Color(0xF0080B12))
+                    listOf(Color(0xD9070A12), Color(0xD90E1526), Color(0xE8070A12))
                 )
             )
             .statusBarsPadding()
@@ -247,6 +300,7 @@ fun WorkbenchScreen(
                 .fillMaxSize()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
+            // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -265,20 +319,22 @@ fun WorkbenchScreen(
                     Text(
                         text = activeSet.name.ifBlank { "Workbench" },
                         color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                val is2SplitReady = OmniAccessibilityService.isConnected() || capability.isFreeformReady
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(
                             if (capability.isFreeformReady) Color(0x284ADE80)
+                            else if (is2SplitReady) Color(0x2838BDF8)
                             else Color(0x28FBBF24)
                         )
                         .clickable {
@@ -290,11 +346,15 @@ fun WorkbenchScreen(
                     Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
-                        tint = if (capability.isFreeformReady) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                        tint = if (capability.isFreeformReady) Color(0xFF4ADE80) else if (is2SplitReady) Color(0xFF38BDF8) else Color(0xFFFBBF24),
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (capability.isFreeformReady) "Freeform Ready" else "Enable Multi-Window",
+                        text = when {
+                            capability.isFreeformReady -> "Freeform Ready"
+                            OmniAccessibilityService.isConnected() -> "2-App Split Ready"
+                            else -> "Split & Windows"
+                        },
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -313,126 +373,113 @@ fun WorkbenchScreen(
 
             Spacer(Modifier.height(8.dp))
 
+            // Top strip: recent / suggested icons + "+ All apps"
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Apps (tap or hold & drag)",
-                    color = Color(0x99FFFFFF),
-                    fontSize = 11.sp,
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
                     modifier = Modifier.weight(1f)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x1EFFFFFF))
-                        .clickable { showBrowseAllDialog = true }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("All Apps", color = Color.White, fontSize = 11.sp)
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(stripApps, key = { it.key }) { app ->
-                    var itemBounds by remember { mutableStateOf(Rect.Zero) }
-                    val inUse = app.key in activeSet.appKeys
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (inUse) tokens.accent.copy(alpha = 0.22f) else Color.Transparent)
-                            .onGloballyPositioned { itemBounds = it.boundsInRoot() }
-                            .clickable { addOrReplaceApp(app.key) }
-                            .pointerInput(app.key) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { offset ->
-                                        haptic(OmniHapticKind.LONG_PRESS)
-                                        activeDrag = ActiveWorkbenchDrag(
-                                            appKey = app.key,
-                                            sourceSlotIndex = null,
-                                            pointerRoot = itemBounds.topLeft + offset
-                                        )
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val cur = activeDrag ?: return@detectDragGesturesAfterLongPress
-                                        activeDrag = cur.copy(pointerRoot = cur.pointerRoot + dragAmount)
-                                    },
-                                    onDragEnd = {
-                                        val drop = activeDrag
-                                        activeDrag = null
-                                        if (drop != null && workspaceBoundsState.contains(drop.pointerRoot)) {
-                                            val hitSlot = slotBoundsState.entries
-                                                .firstOrNull { (k, r) -> k in draftState.appKeys.indices && r.contains(drop.pointerRoot) }?.key
-                                            addOrReplaceApp(drop.appKey, hitSlot)
-                                        }
-                                    },
-                                    onDragCancel = { activeDrag = null }
-                                )
+                    item(key = "all_apps_chip") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(58.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x24FFFFFF))
+                                .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(16.dp))
+                                .clickable { showBrowseAllDialog = true }
+                                .padding(vertical = 5.dp, horizontal = 4.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tokens.accent.copy(alpha = 0.28f))
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                             }
-                            .padding(vertical = 4.dp, horizontal = 2.dp)
-                    ) {
-                        AppIconImage(app = app, size = 42.dp, shape = RoundedCornerShape(12.dp))
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = app.displayName,
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "+ All apps",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                items(WorkbenchLayout.entries) { layoutOption ->
-                    val selected = activeSet.layout == layoutOption
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) tokens.accent else Color(0x1EFFFFFF))
-                            .clickable {
-                                haptic(OmniHapticKind.TAP)
-                                val trimmed = activeSet.appKeys.take(layoutOption.maxApps)
-                                onUpdateDraft(activeSet.copy(layout = layoutOption, appKeys = trimmed))
-                            }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = layoutOption.title,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        )
+                    items(stripApps, key = { it.key }) { app ->
+                        var itemBounds by remember { mutableStateOf(Rect.Zero) }
+                        val inUse = app.key in activeSet.appKeys
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(56.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (inUse) tokens.accent.copy(alpha = 0.24f) else Color(0x10FFFFFF))
+                                .onGloballyPositioned { itemBounds = it.boundsInRoot() }
+                                .clickable { addOrReplaceApp(app.key) }
+                                .pointerInput(app.key) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { offset ->
+                                            haptic(OmniHapticKind.LONG_PRESS)
+                                            activeDrag = ActiveWorkbenchDrag(
+                                                appKey = app.key,
+                                                sourceSlotIndex = null,
+                                                pointerRoot = itemBounds.topLeft + offset
+                                            )
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val cur = activeDrag ?: return@detectDragGesturesAfterLongPress
+                                            activeDrag = cur.copy(pointerRoot = cur.pointerRoot + dragAmount)
+                                        },
+                                        onDragEnd = {
+                                            val drop = activeDrag
+                                            activeDrag = null
+                                            if (drop != null && workspaceBoundsState.contains(drop.pointerRoot)) {
+                                                val hitSlot = slotBoundsState.entries
+                                                    .firstOrNull { (k, r) -> k in draftState.appKeys.indices && r.contains(drop.pointerRoot) }?.key
+                                                addOrReplaceApp(drop.appKey, hitSlot)
+                                            }
+                                        },
+                                        onDragCancel = { activeDrag = null }
+                                    )
+                                }
+                                .padding(vertical = 5.dp, horizontal = 2.dp)
+                        ) {
+                            AppIconImage(app = app, size = 40.dp, shape = RoundedCornerShape(12.dp))
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = app.displayName,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(10.dp))
+
+            // Centre: dark task space cards tinted by icon colour with thin split dividers
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0x1AFFFFFF))
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color(0x20FFFFFF))
                     .border(
                         width = if (dragOutsideWorkspace) 2.dp else 1.dp,
-                        color = if (dragOutsideWorkspace) Color(0xFFEF4444) else Color(0x33FFFFFF),
-                        shape = RoundedCornerShape(24.dp)
+                        color = if (dragOutsideWorkspace) Color(0xFFEF4444) else Color(0x2EFFFFFF),
+                        shape = RoundedCornerShape(28.dp)
                     )
                     .onGloballyPositioned { workspaceBounds = it.boundsInRoot() }
             ) {
@@ -450,25 +497,26 @@ fun WorkbenchScreen(
                         Icon(
                             imageVector = Icons.Rounded.AspectRatio,
                             contentDescription = null,
-                            tint = Color(0x66FFFFFF),
-                            modifier = Modifier.size(44.dp)
+                            tint = Color(0x70FFFFFF),
+                            modifier = Modifier.size(46.dp)
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Tap or hold-and-drag up to ${activeSet.layout.maxApps} apps here",
+                            text = "Tap or drag up to ${activeSet.layout.maxApps} apps here",
                             color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Drag dividers to resize splits - Drag a card onto another to swap - Drag outside to remove",
-                            color = Color(0x99FFFFFF),
+                            text = "Hold a card to remove or replace • Drag a card onto another to swap • Drag dividers to resize",
+                            color = Color(0xA6FFFFFF),
                             fontSize = 12.sp,
+                            lineHeight = 17.sp,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
                         OutlinedButton(onClick = { showAppPickerForSlot = 0 }) {
                             Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
                             Spacer(Modifier.width(6.dp))
@@ -498,26 +546,36 @@ fun WorkbenchScreen(
                             animationSpec = OmniMotion.snappy(motion),
                             label = "wb_slot_scale"
                         )
+                        val tintColor = rememberAppCardColor(
+                            app = app,
+                            fallback = if (isFloatingCard) Color(0xFF1A253A) else Color(0xFF141D2E)
+                        )
                         var localBounds by remember(idx) { mutableStateOf(Rect.Zero) }
+                        val cardShape = RoundedCornerShape(if (isFloatingCard) 22.dp else 24.dp)
 
                         Box(
                             modifier = Modifier
                                 .offset(x = xDp, y = yDp)
                                 .width(wDp)
                                 .height(hDp)
-                                .padding(5.dp)
+                                .padding(6.dp)
                                 .graphicsLayer {
                                     scaleX = cardScale
                                     scaleY = cardScale
                                 }
-                                .clip(RoundedCornerShape(if (isFloatingCard) 18.dp else 20.dp))
+                                .clip(cardShape)
                                 .background(
-                                    if (isFloatingCard) Color(0xEE182235) else Color(0x9E161E2E)
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            tintColor.copy(alpha = if (isFloatingCard) 0.94f else 0.88f),
+                                            lerp(tintColor, Color(0xFF0A0F1A), 0.45f).copy(alpha = if (isFloatingCard) 0.96f else 0.92f)
+                                        )
+                                    )
                                 )
                                 .border(
                                     width = if (isHovered) 2.5.dp else 1.2.dp,
-                                    color = if (isHovered) tokens.accent else Color(0x40FFFFFF),
-                                    shape = RoundedCornerShape(if (isFloatingCard) 18.dp else 20.dp)
+                                    color = if (isHovered) tokens.accent else Color(0x45FFFFFF),
+                                    shape = cardShape
                                 )
                                 .onGloballyPositioned { coords ->
                                     val r = coords.boundsInRoot()
@@ -525,40 +583,99 @@ fun WorkbenchScreen(
                                     slotBoundsMap = slotBoundsMap.toMutableMap().apply { put(idx, r) }
                                 }
                                 .pointerInput(idx, appKey) {
-                                    detectDragGestures(
-                                        onDragStart = { offset ->
-                                            if (appKey != null) {
-                                                haptic(OmniHapticKind.LONG_PRESS)
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = true)
+                                        if (appKey == null) {
+                                            // Wait for tap if empty
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (ch.changedToUp()) {
+                                                    ch.consume()
+                                                    showAppPickerForSlot = idx
+                                                    break
+                                                }
+                                            }
+                                            return@awaitEachGesture
+                                        }
+                                        val slop = viewConfiguration.touchSlop
+                                        val longTimeout = viewConfiguration.longPressTimeoutMillis
+                                        var totalMove = Offset.Zero
+                                        var dragging = false
+                                        var longFired = false
+
+                                        val finishedBeforeLong = withTimeoutOrNull(longTimeout) {
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                                                if (ch.changedToUp()) {
+                                                    ch.consume()
+                                                    showAppPickerForSlot = idx
+                                                    return@withTimeoutOrNull true
+                                                }
+                                                totalMove += ch.positionChange()
+                                                if (totalMove.getDistance() > slop) {
+                                                    dragging = true
+                                                    haptic(OmniHapticKind.SNAP)
+                                                    activeDrag = ActiveWorkbenchDrag(
+                                                        appKey = appKey,
+                                                        sourceSlotIndex = idx,
+                                                        pointerRoot = localBounds.topLeft + ch.position
+                                                    )
+                                                    ch.consume()
+                                                    return@withTimeoutOrNull false
+                                                }
+                                            }
+                                        }
+
+                                        if (finishedBeforeLong == true) return@awaitEachGesture
+
+                                        if (!dragging) {
+                                            longFired = true
+                                            haptic(OmniHapticKind.LONG_PRESS)
+                                        }
+
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (ch.changedToUp()) {
+                                                ch.consume()
+                                                if (dragging) {
+                                                    val drop = activeDrag
+                                                    activeDrag = null
+                                                    if (drop?.sourceSlotIndex != null) {
+                                                        val from = drop.sourceSlotIndex
+                                                        if (!workspaceBoundsState.contains(drop.pointerRoot)) {
+                                                            removeSlot(from)
+                                                        } else {
+                                                            val target = slotBoundsState.entries
+                                                                .firstOrNull { (k, r) -> k in draftState.appKeys.indices && r.contains(drop.pointerRoot) }?.key
+                                                            if (target != null && target != from) swapSlots(from, target)
+                                                        }
+                                                    }
+                                                } else if (longFired) {
+                                                    cardMenuSlot = idx
+                                                }
+                                                break
+                                            }
+                                            val delta = ch.positionChange()
+                                            totalMove += delta
+                                            if (!dragging && totalMove.getDistance() > slop) {
+                                                dragging = true
                                                 activeDrag = ActiveWorkbenchDrag(
                                                     appKey = appKey,
                                                     sourceSlotIndex = idx,
-                                                    pointerRoot = localBounds.topLeft + offset
+                                                    pointerRoot = localBounds.topLeft + ch.position
                                                 )
                                             }
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val cur = activeDrag ?: return@detectDragGestures
-                                            activeDrag = cur.copy(pointerRoot = cur.pointerRoot + dragAmount)
-                                        },
-                                        onDragEnd = {
-                                            val drop = activeDrag
-                                            activeDrag = null
-                                            if (drop?.sourceSlotIndex != null) {
-                                                val from = drop.sourceSlotIndex
-                                                if (!workspaceBoundsState.contains(drop.pointerRoot)) {
-                                                    removeSlot(from)
-                                                } else {
-                                                    val target = slotBoundsState.entries
-                                                        .firstOrNull { (k, r) -> k in draftState.appKeys.indices && r.contains(drop.pointerRoot) }?.key
-                                                    if (target != null && target != from) {
-                                                        swapSlots(from, target)
-                                                    }
-                                                }
+                                            if (dragging) {
+                                                ch.consume()
+                                                val cur = activeDrag
+                                                if (cur != null) activeDrag = cur.copy(pointerRoot = cur.pointerRoot + delta)
                                             }
-                                        },
-                                        onDragCancel = { activeDrag = null }
-                                    )
+                                        }
+                                        if (activeDrag?.sourceSlotIndex == idx) activeDrag = null
+                                    }
                                 }
                         ) {
                             Column(
@@ -566,28 +683,27 @@ fun WorkbenchScreen(
                                 verticalArrangement = Arrangement.Center,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clickable { showAppPickerForSlot = idx }
-                                    .padding(8.dp)
+                                    .padding(10.dp)
                             ) {
                                 AppIconImage(
                                     app = app,
-                                    size = if (wDp < 130.dp || hDp < 130.dp) 40.dp else 52.dp,
-                                    shape = RoundedCornerShape(14.dp)
+                                    size = if (wDp < 130.dp || hDp < 130.dp) 44.dp else 58.dp,
+                                    shape = RoundedCornerShape(16.dp)
                                 )
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = app?.displayName ?: "Choose app",
                                     color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
                                     text = if (isFloatingCard) "Floating #$idx" else "Window ${idx + 1}",
-                                    color = Color(0x88FFFFFF),
-                                    fontSize = 10.sp
+                                    color = Color(0xA8FFFFFF),
+                                    fontSize = 10.5.sp
                                 )
                             }
 
@@ -595,7 +711,7 @@ fun WorkbenchScreen(
                                 onClick = { removeSlot(idx) },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(4.dp)
+                                    .padding(6.dp)
                                     .size(26.dp)
                                     .clip(CircleShape)
                                     .background(Color(0x55000000))
@@ -606,26 +722,6 @@ fun WorkbenchScreen(
                                     tint = Color.White,
                                     modifier = Modifier.size(14.dp)
                                 )
-                            }
-
-                            if (activeSet.appKeys.size >= 2) {
-                                val nextIdx = (idx + 1) % activeSet.appKeys.size
-                                IconButton(
-                                    onClick = { swapSlots(idx, nextIdx) },
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(4.dp)
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x55000000))
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapHoriz,
-                                        contentDescription = "Swap",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
                             }
 
                             if (activeSet.layout == WorkbenchLayout.FLOATING && idx == 1) {
@@ -686,6 +782,7 @@ fun WorkbenchScreen(
                             }
                         }
                     }
+
                     val count = activeSet.appKeys.size
                     val needsVerticalDivider = count >= 2 && activeSet.layout != WorkbenchLayout.FLOATING &&
                         (activeSet.layout != WorkbenchLayout.SPLIT_TB || count >= 3)
@@ -697,9 +794,9 @@ fun WorkbenchScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .offset(x = canvasW * activeSet.splitX - 16.dp, y = canvasH * 0.5f - 28.dp)
+                                .offset(x = canvasW * activeSet.splitX - 16.dp, y = 10.dp)
                                 .width(32.dp)
-                                .height(56.dp)
+                                .height((canvasH - 20.dp).coerceAtLeast(36.dp))
                                 .pointerInput(canvasWPx) {
                                     detectDragGestures { change, drag ->
                                         change.consume()
@@ -717,11 +814,17 @@ fun WorkbenchScreen(
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .width(1.5.dp)
+                                    .fillMaxHeight()
+                                    .background(Color.White.copy(alpha = 0.26f))
+                            )
+                            Box(
+                                modifier = Modifier
                                     .width(6.dp)
-                                    .height(38.dp)
+                                    .height(42.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.85f))
-                                    .border(1.dp, Color(0x66000000), RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.90f))
+                                    .border(1.dp, Color(0x55000000), RoundedCornerShape(50))
                             )
                         }
                     }
@@ -731,8 +834,8 @@ fun WorkbenchScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .offset(x = canvasW * 0.5f - 28.dp, y = canvasH * activeSet.splitY - 16.dp)
-                                .width(56.dp)
+                                .offset(x = 10.dp, y = canvasH * activeSet.splitY - 16.dp)
+                                .width((canvasW - 20.dp).coerceAtLeast(36.dp))
                                 .height(32.dp)
                                 .pointerInput(canvasHPx) {
                                     detectDragGestures { change, drag ->
@@ -751,11 +854,17 @@ fun WorkbenchScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(38.dp)
+                                    .height(1.5.dp)
+                                    .fillMaxWidth()
+                                    .background(Color.White.copy(alpha = 0.26f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.85f))
-                                    .border(1.dp, Color(0x66000000), RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.90f))
+                                    .border(1.dp, Color(0x55000000), RoundedCornerShape(50))
                             )
                         }
                     }
@@ -807,35 +916,76 @@ fun WorkbenchScreen(
                 }
             }
 
+            Spacer(Modifier.height(10.dp))
+
+            // Below the centre: layout options
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                items(WorkbenchLayout.entries) { layoutOption ->
+                    val selected = activeSet.layout == layoutOption
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) tokens.accent else Color(0x1EFFFFFF))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) Color(0x55FFFFFF) else Color(0x1AFFFFFF),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .clickable {
+                                haptic(OmniHapticKind.TAP)
+                                val trimmed = activeSet.appKeys.take(layoutOption.maxApps)
+                                onUpdateDraft(activeSet.copy(layout = layoutOption, appKeys = trimmed))
+                            }
+                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = layoutOption.title,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            // Bottom: saved sets row + big Open & Save as set buttons
             if (recentSets.isNotEmpty() || savedSets.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 val quickSets = remember(recentSets, savedSets) {
                     (recentSets + savedSets).distinctBy { it.id }.take(8)
                 }
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(quickSets, key = { it.id }) { set ->
+                        val isCurrent = set.id == activeSet.id
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x1CFFFFFF))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isCurrent) tokens.accent.copy(alpha = 0.25f) else Color(0x1CFFFFFF))
+                                .border(
+                                    1.dp,
+                                    if (isCurrent) tokens.accent.copy(alpha = 0.7f) else Color(0x1EFFFFFF),
+                                    RoundedCornerShape(16.dp)
+                                )
                                 .clickable {
                                     haptic(OmniHapticKind.TAP)
                                     onLoadSet(set)
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
                         ) {
                             set.appKeys.take(3).forEach { key ->
-                                AppIconImage(app = appMap[key], size = 16.dp, shape = RoundedCornerShape(4.dp))
+                                AppIconImage(app = appMap[key], size = 18.dp, shape = RoundedCornerShape(5.dp))
                             }
                             Text(
                                 text = set.name,
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -854,11 +1004,11 @@ fun WorkbenchScreen(
                 OutlinedButton(
                     onClick = { showSaveDialog = true },
                     enabled = activeSet.appKeys.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Icon(Icons.Rounded.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Save", color = Color.White, fontSize = 12.sp)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Save as set", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
                 OutlinedButton(
                     onClick = {
@@ -870,25 +1020,23 @@ fun WorkbenchScreen(
                         }
                     },
                     enabled = activeSet.appKeys.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
                 ) {
-                    Icon(Icons.Rounded.Home, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Pin", color = Color.White, fontSize = 12.sp)
+                    Icon(Icons.Rounded.Home, contentDescription = "Pin to Home", tint = Color.White, modifier = Modifier.size(16.dp))
                 }
                 Button(
                     onClick = { handleLaunch(activeSet) },
                     enabled = activeSet.appKeys.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (activeSet.appKeys.size <= 1) "Open" else "Launch ${activeSet.appKeys.size} Apps",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (activeSet.appKeys.size <= 1) "Open" else "Open",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -911,24 +1059,105 @@ fun WorkbenchScreen(
     }
 
     val slotToPick = showAppPickerForSlot
+    val menuIdx = cardMenuSlot
 
     BackHandler(
-        enabled = showGuideDialog || showSaveDialog || renameTarget != null ||
-            showSavedSetsDialog || slotToPick != null || showBrowseAllDialog
+        enabled = showGuideDialog || accessibilityPromptApps != null || showSaveDialog || renameTarget != null ||
+            showSavedSetsDialog || slotToPick != null || menuIdx != null || showBrowseAllDialog
     ) {
         when {
             showBrowseAllDialog -> showBrowseAllDialog = false
             slotToPick != null -> showAppPickerForSlot = null
+            menuIdx != null -> cardMenuSlot = null
             renameTarget != null -> renameTarget = null
             showSaveDialog -> showSaveDialog = false
             showSavedSetsDialog -> showSavedSetsDialog = false
+            accessibilityPromptApps != null -> {
+                accessibilityPromptApps = null
+                pendingAutoLaunchSet = null
+            }
             showGuideDialog -> showGuideDialog = false
         }
+    }
+
+    val promptNames = accessibilityPromptApps
+    if (promptNames != null) {
+        AccessibilitySplitPromptDialog(
+            appNames = promptNames,
+            onAllow = {
+                accessibilityPromptApps = null
+                onRequestAccessibility()
+            },
+            onDismiss = {
+                accessibilityPromptApps = null
+                pendingAutoLaunchSet = null
+            }
+        )
+    }
+
+    if (menuIdx != null && menuIdx in activeSet.appKeys.indices) {
+        val targetApp = appMap[activeSet.appKeys[menuIdx]]
+        AlertDialog(
+            onDismissRequest = { cardMenuSlot = null },
+            title = { Text(targetApp?.displayName ?: "Window ${menuIdx + 1}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Replace app",
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val target = menuIdx
+                                cardMenuSlot = null
+                                showAppPickerForSlot = target
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                    )
+                    if (activeSet.appKeys.size >= 2) {
+                        Text(
+                            "Swap with next window",
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val target = menuIdx
+                                    val next = (target + 1) % activeSet.appKeys.size
+                                    cardMenuSlot = null
+                                    swapSlots(target, next)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 12.dp)
+                        )
+                    }
+                    Text(
+                        "Remove",
+                        color = Color(0xFFFF6B6B),
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val target = menuIdx
+                                cardMenuSlot = null
+                                removeSlot(target)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { cardMenuSlot = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showGuideDialog) {
         FreeformGuideDialog(
             capability = capability,
+            canSplitFirstTwo = activeSet.appKeys.size >= 2,
+            onSplitFirstTwo = { handleLaunchFirstTwoSplit(activeSet) },
             onRefresh = { capability = WorkbenchLauncher.inspectCapability(context) },
             onDismiss = { dontAskAgain ->
                 if (dontAskAgain) onMarkGuideShown()

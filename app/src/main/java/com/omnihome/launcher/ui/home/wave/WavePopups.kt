@@ -76,6 +76,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +98,7 @@ import com.omnihome.launcher.data.model.WaveSwipeAction
 import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.components.AnchoredPopup
 import com.omnihome.launcher.ui.components.AppIconImage
+import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.MenuDivider
 import com.omnihome.launcher.ui.components.MenuHeader
 import com.omnihome.launcher.ui.components.MenuRow
@@ -170,13 +173,15 @@ fun WaveAppPopup(
                         .padding(horizontal = 8.dp)
                 ) {
                     rowApps.forEach { a ->
+                        val cellBounds = remember { BoundsHolder() }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .weight(1f)
+                                .onGloballyPositioned { cellBounds.rect = it.boundsInRoot() }
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    vm.launchApp(a)
+                                    vm.launchApp(a, cellBounds.rect)
                                     onDismiss()
                                 }
                                 .padding(vertical = 8.dp, horizontal = 2.dp)

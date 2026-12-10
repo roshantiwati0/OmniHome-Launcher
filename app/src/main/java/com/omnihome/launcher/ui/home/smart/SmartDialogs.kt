@@ -980,7 +980,7 @@ fun SmartFolderPopup(
             )
             MenuRow(Icons.Rounded.OpenInNew, "Open") {
                 appMenuTarget = null
-                vm.launchApp(targetApp)
+                vm.launchApp(targetApp, target.second)
                 onDismiss()
             }
             MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from folder") {

@@ -321,7 +321,7 @@ fun CustomizeHubSection(
 }
 
 @Composable
-private fun LiveHomeCustomizePreview(
+fun LiveHomeCustomizePreview(
     settings: LauncherSettings,
     sampleApps: List<com.omnihome.launcher.data.model.AppEntry>
 ) {

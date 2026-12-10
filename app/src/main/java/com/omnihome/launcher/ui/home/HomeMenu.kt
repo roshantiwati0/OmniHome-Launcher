@@ -5,15 +5,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -29,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
@@ -40,26 +45,53 @@ import com.omnihome.launcher.ui.theme.LocalOmniTokens
 
 @Composable
 private fun RowScope.MenuTile(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val tokens = LocalOmniTokens.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .weight(1f)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .padding(vertical = 8.dp, horizontal = 2.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(52.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(Color(0x29FFFFFF))
-        ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
-        Text(label, color = Color.White, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                .background(tokens.textPrimary.copy(alpha = 0.12f))
+        ) { Icon(icon, null, tint = tokens.textPrimary, modifier = Modifier.size(22.dp)) }
+        Text(
+            label,
+            color = tokens.textPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp)
+        )
     }
 }
 
-/** Sheet you get from a long press on empty home space: wallpaper, widgets, settings and the style switcher. */
+@Composable
+private fun QuickActionPill(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val tokens = LocalOmniTokens.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(tokens.textPrimary.copy(alpha = 0.1f))
+            .border(1.dp, tokens.textPrimary.copy(alpha = 0.12f), CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Icon(icon, null, tint = tokens.textPrimary, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** Sheet you get from a long press on empty home space: wallpaper, widgets, home settings, change style, workbench and edit home. */
 @Composable
 fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
     val context = LocalContext.current
@@ -83,12 +115,12 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
                     shape = RoundedCornerShape(30.dp),
                     tokens = tokens,
                     liquidGlass = LocalOmniLiquidGlass.current,
-                    surfaceAlpha = 0.88f
+                    surfaceAlpha = 0.90f
                 )
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(horizontal = 14.dp, vertical = 16.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 MenuTile(Icons.Rounded.Wallpaper, "Wallpaper") {
                     close()
                     runCatching {
@@ -98,18 +130,28 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
                     }.onFailure { vm.showToast("No wallpaper app found") }
                 }
                 MenuTile(Icons.Rounded.Widgets, "Widgets") { vm.openWidgetPicker(false) }
+                MenuTile(Icons.Rounded.Tune, "Home settings") {
+                    close()
+                    vm.openSettingsCategory("home_screen")
+                }
+                MenuTile(Icons.Rounded.Style, "Change style") {
+                    vm.setStylePickerOpen(true)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                MenuTile(Icons.Rounded.Layers, "Workbench") {
+                    close()
+                    vm.setWorkbenchOpen(true)
+                }
+                MenuTile(Icons.Rounded.Edit, "Edit home") {
+                    vm.requestEditHome()
+                }
                 MenuTile(Icons.Rounded.Brush, "Studio") {
                     close()
                     vm.setStudioOpen(true)
                 }
-                if (mode == HomeMode.GRID || mode == HomeMode.IOS) {
-                    MenuTile(Icons.Rounded.Add, "New page") {
-                        close()
-                        vm.addPage(mode)
-                        vm.showToast("Page added at the end")
-                    }
-                }
-                MenuTile(Icons.Rounded.Settings, "Settings") {
+                MenuTile(Icons.Rounded.Settings, "All settings") {
                     close()
                     vm.setSettingsOpen(true)
                 }
@@ -117,23 +159,25 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
             ) {
-                MenuTile(Icons.Rounded.Layers, "Workbench") {
-                    close()
-                    vm.setWorkbenchOpen(true)
-                }
-                MenuTile(Icons.Rounded.Tune, "Customize") {
-                    close()
-                    vm.openSettingsTab(1)
+                if (mode == HomeMode.GRID || mode == HomeMode.IOS) {
+                    QuickActionPill(Icons.Rounded.Add, "New page") {
+                        close()
+                        vm.addPage(mode)
+                        vm.showToast("Page added at the end")
+                    }
                 }
                 if (settings.lockPageEnabled) {
-                    MenuTile(Icons.Rounded.Lock, "Lock page") {
+                    QuickActionPill(Icons.Rounded.Lock, "Lock page") {
                         close()
                         vm.setLockPageOpen(true)
                     }
                 }
-                MenuTile(Icons.Rounded.VerticalAlignBottom, if (settings.oneHandMode) "Full reach" else "One-hand") {
+                QuickActionPill(Icons.Rounded.VerticalAlignBottom, if (settings.oneHandMode) "Full reach" else "One-hand") {
                     close()
                     vm.updateSettings { it.copy(oneHandMode = !it.oneHandMode) }
                 }
@@ -141,8 +185,10 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
 
             Text(
                 "LAUNCHER STYLE",
-                color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 8.dp)
+                color = tokens.textSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 8.dp)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeMode.entries.forEach { m ->
@@ -152,14 +198,16 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (active) tokens.accent else Color(0x1FFFFFFF))
+                            .background(if (active) tokens.accent else tokens.textPrimary.copy(alpha = 0.1f))
                             .clickable { vm.setHomeMode(m) }
-                            .padding(vertical = 12.dp)
+                            .padding(vertical = 11.dp)
                     ) {
                         Text(
                             if (m == HomeMode.SMART) "Smart" else m.title,
-                            color = Color.White, fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1
+                            color = if (active) Color.White else tokens.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
                         )
                     }
                 }

@@ -7,8 +7,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.services.OmniAccessibilityService
+import kotlinx.coroutines.delay
+
+private const val TAG = "WorkbenchLauncher"
 
 data class FreeformCapability(
     val hasSystemFeature: Boolean,
@@ -24,6 +29,19 @@ sealed class WorkbenchLaunchResult {
         val launchedCount: Int,
         val requestedCount: Int,
         val boundsCount: Int
+    ) : WorkbenchLaunchResult()
+
+    data class SplitLaunched(
+        val appA: String,
+        val appB: String,
+        val splitToggleWorked: Boolean
+    ) : WorkbenchLaunchResult()
+
+    data class NeedsAccessibility(val apps: List<AppEntry>) : WorkbenchLaunchResult()
+
+    data class NeedsFreeformForMulti(
+        val apps: List<AppEntry>,
+        val isFloating: Boolean
     ) : WorkbenchLaunchResult()
 
     data class AdjacentFallbackLaunched(
@@ -99,6 +117,7 @@ object WorkbenchLauncher {
     }
 
     private fun buildAppIntent(context: Context, entry: AppEntry): Intent? {
+        if (entry.isVirtualSettings) return null
         val launch = context.packageManager.getLaunchIntentForPackage(entry.packageName)
         if (launch != null) {
             return Intent(launch)
@@ -112,7 +131,69 @@ object WorkbenchLauncher {
         return null
     }
 
-    fun launchSet(
+    suspend fun launchFirstTwoInSplitScreen(context: Context, apps: List<AppEntry>): WorkbenchLaunchResult {
+        val pair = apps.filterNot { it.isVirtualSettings }.take(2)
+        if (pair.size < 2) {
+            return WorkbenchLaunchResult.Failed("Need at least two apps to open split screen.")
+        }
+        return launchTwoViaAccessibilitySplit(context, pair[0], pair[1])
+    }
+
+    private suspend fun launchTwoViaAccessibilitySplit(
+        context: Context,
+        appA: AppEntry,
+        appB: AppEntry
+    ): WorkbenchLaunchResult {
+        if (!OmniAccessibilityService.isConnected()) {
+            Log.i(TAG, "Accessibility service not enabled for 2-app split launch")
+            return WorkbenchLaunchResult.NeedsAccessibility(listOf(appA, appB))
+        }
+
+        val intentA = buildAppIntent(context, appA)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: run {
+            Log.w(TAG, "No launch intent found for first app ${appA.packageName}")
+            return WorkbenchLaunchResult.Failed("Could not build launch intent for ${appA.displayName}.")
+        }
+
+        val intentB = buildAppIntent(context, appB)?.apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+            )
+        } ?: run {
+            Log.w(TAG, "No launch intent found for second app ${appB.packageName}")
+            return WorkbenchLaunchResult.Failed("Could not build launch intent for ${appB.displayName}.")
+        }
+
+        val errA = runCatching { context.startActivity(intentA) }.exceptionOrNull()
+        if (errA != null) {
+            Log.w(TAG, "Failed starting first split app ${appA.packageName}", errA)
+            return WorkbenchLaunchResult.Failed("Could not open ${appA.displayName}: ${errA.localizedMessage ?: errA.javaClass.simpleName}")
+        }
+
+        delay(400L)
+        val toggled = OmniAccessibilityService.toggleSplitScreen()
+        Log.i(TAG, "toggleSplitScreen() -> $toggled")
+        delay(600L)
+
+        val errB = runCatching { context.startActivity(intentB) }.exceptionOrNull()
+        if (errB != null) {
+            Log.w(TAG, "Failed starting second split app ${appB.packageName}", errB)
+            return WorkbenchLaunchResult.Failed(
+                "Opened ${appA.displayName}, but ${appB.displayName} could not open side-by-side: ${errB.localizedMessage ?: errB.javaClass.simpleName}"
+            )
+        }
+
+        return WorkbenchLaunchResult.SplitLaunched(
+            appA = appA.displayName,
+            appB = appB.displayName,
+            splitToggleWorked = toggled
+        )
+    }
+
+    suspend fun launchSet(
         context: Context,
         apps: List<AppEntry>,
         layout: WorkbenchLayout,
@@ -120,27 +201,38 @@ object WorkbenchLauncher {
         splitY: Float,
         floatingRect: WorkbenchRectF
     ): WorkbenchLaunchResult {
-        if (apps.isEmpty()) {
-            return WorkbenchLaunchResult.Failed("Add at least one app to launch.")
+        val launchable = apps.filterNot { it.isVirtualSettings }
+        if (launchable.isEmpty()) {
+            return WorkbenchLaunchResult.Failed("Add at least one launchable app to Workbench.")
         }
-        val trimmed = apps.take(layout.maxApps.coerceAtMost(5))
+        val trimmed = launchable.take(layout.maxApps.coerceAtMost(5))
         if (trimmed.size == 1) {
             val first = trimmed.first()
             val intent = buildAppIntent(context, first)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            } ?: return WorkbenchLaunchResult.Failed("Could not open ${first.label}.")
-            val ok = runCatching {
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            return if (ok) {
-                WorkbenchLaunchResult.FirstAppFallback(first.label, showGuide = false)
-            } else {
-                WorkbenchLaunchResult.Failed("Could not open ${first.label}.")
+            } ?: return WorkbenchLaunchResult.Failed("Could not open ${first.displayName}.")
+            val err = runCatching { context.startActivity(intent) }.exceptionOrNull()
+            if (err != null) {
+                Log.w(TAG, "Single app launch failed for ${first.packageName}", err)
+                return WorkbenchLaunchResult.Failed("Could not open ${first.displayName}: ${err.localizedMessage ?: err.javaClass.simpleName}")
             }
+            return WorkbenchLaunchResult.FirstAppFallback(first.displayName, showGuide = false)
         }
 
         val capability = inspectCapability(context)
+        val isFloating = layout == WorkbenchLayout.FLOATING
+
+        // Main 2-app split-screen path without Developer options:
+        if (trimmed.size == 2 && !isFloating && !capability.isFreeformReady) {
+            return launchTwoViaAccessibilitySplit(context, trimmed[0], trimmed[1])
+        }
+
+        // 3 to 5 apps or Floating layout: use freeform windows with launch bounds when enabled.
+        if (!capability.isFreeformReady) {
+            Log.i(TAG, "Freeform unavailable for ${trimmed.size} apps in layout ${layout.name}")
+            return WorkbenchLaunchResult.NeedsFreeformForMulti(apps = trimmed, isFloating = isFloating)
+        }
+
         val (screenW, screenH) = screenDimensionsPx(context)
         val (topInset, botInset) = statusAndNavInsetsPx(context)
         val gapPx = (8 * context.resources.displayMetrics.density).toInt()
@@ -157,72 +249,34 @@ object WorkbenchLauncher {
             gapPx = gapPx
         )
 
-        if (capability.isFreeformReady) {
-            var launched = 0
-            trimmed.forEachIndexed { index, entry ->
-                val rect = boundsList.getOrNull(index) ?: boundsList.first()
-                val intent = buildAppIntent(context, entry)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                } ?: return@forEachIndexed
-                val opts = ActivityOptions.makeBasic().setLaunchBounds(rect)
-                val ok = runCatching {
-                    context.startActivity(intent, opts.toBundle())
-                    true
-                }.getOrDefault(false)
-                if (ok) launched++
-            }
-            return if (launched > 0) {
-                WorkbenchLaunchResult.FreeformLaunched(
-                    launchedCount = launched,
-                    requestedCount = trimmed.size,
-                    boundsCount = boundsList.size
-                )
-            } else {
-                WorkbenchLaunchResult.Failed("Android blocked starting these apps in windows.")
-            }
-        }
-
-        // Freeform not enabled on device: try adjacent launch for 2 apps or first app fallback.
-        if (trimmed.size == 2) {
-            val firstIntent = buildAppIntent(context, trimmed[0])?.apply {
+        var launched = 0
+        var lastError: String? = null
+        trimmed.forEachIndexed { index, entry ->
+            val rect = boundsList.getOrNull(index) ?: boundsList.first()
+            val intent = buildAppIntent(context, entry)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            } ?: run {
+                lastError = "No launch activity for ${entry.displayName}"
+                return@forEachIndexed
             }
-            val secondIntent = buildAppIntent(context, trimmed[1])?.apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-                )
-            }
-            val firstOk = firstIntent != null && runCatching {
-                context.startActivity(firstIntent)
-                true
-            }.getOrDefault(false)
-            val secondOk = secondIntent != null && runCatching {
-                context.startActivity(secondIntent)
-                true
-            }.getOrDefault(false)
-            val count = (if (firstOk) 1 else 0) + (if (secondOk) 1 else 0)
-            if (count > 0) {
-                return WorkbenchLaunchResult.AdjacentFallbackLaunched(
-                    launchedCount = count,
-                    showGuide = true
-                )
+            val opts = ActivityOptions.makeBasic().setLaunchBounds(rect)
+            val err = runCatching { context.startActivity(intent, opts.toBundle()) }.exceptionOrNull()
+            if (err == null) {
+                launched++
+                if (index < trimmed.lastIndex) delay(80L)
+            } else {
+                Log.w(TAG, "Freeform window launch failed for ${entry.packageName}", err)
+                lastError = err.localizedMessage ?: err.javaClass.simpleName
             }
         }
-
-        val first = trimmed.first()
-        val fallbackIntent = buildAppIntent(context, first)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val firstOpened = fallbackIntent != null && runCatching {
-            context.startActivity(fallbackIntent)
-            true
-        }.getOrDefault(false)
-        return if (firstOpened) {
-            WorkbenchLaunchResult.FirstAppFallback(first.label, showGuide = true)
+        return if (launched > 0) {
+            WorkbenchLaunchResult.FreeformLaunched(
+                launchedCount = launched,
+                requestedCount = trimmed.size,
+                boundsCount = boundsList.size
+            )
         } else {
-            WorkbenchLaunchResult.Failed("Could not open ${first.label}.")
+            WorkbenchLaunchResult.Failed(lastError ?: "Android blocked starting these apps in freeform windows.")
         }
     }
 }

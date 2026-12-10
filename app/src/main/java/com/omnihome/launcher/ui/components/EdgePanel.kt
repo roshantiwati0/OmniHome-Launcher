@@ -72,8 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -105,7 +108,7 @@ fun EdgePanelOverlay(
     appMap: Map<String, AppEntry>,
     todoItems: List<TodoItem>,
     onUpdateConfig: (EdgePanelConfig) -> Unit,
-    onLaunchApp: (AppEntry) -> Unit,
+    onLaunchApp: (AppEntry, Rect?) -> Unit,
     onLoadShortcuts: suspend (AppEntry) -> List<ShortcutEntry>,
     onStartShortcut: (ShortcutEntry) -> Unit,
     onAddTodo: (String) -> Unit,
@@ -211,9 +214,9 @@ fun EdgePanelOverlay(
                 liquid = liquid,
                 tokens = tokens,
                 onClose = { onOpenChange(false) },
-                onLaunchApp = {
+                onLaunchApp = { app, rect ->
                     onOpenChange(false)
-                    onLaunchApp(it)
+                    onLaunchApp(app, rect)
                 },
                 onLoadShortcuts = onLoadShortcuts,
                 onStartShortcut = {
@@ -286,7 +289,7 @@ private fun EdgePanelSheetContent(
     liquid: Boolean,
     tokens: OmniVisualTokens,
     onClose: () -> Unit,
-    onLaunchApp: (AppEntry) -> Unit,
+    onLaunchApp: (AppEntry, Rect?) -> Unit,
     onLoadShortcuts: suspend (AppEntry) -> List<ShortcutEntry>,
     onStartShortcut: (ShortcutEntry) -> Unit,
     onAddTodo: (String) -> Unit,
@@ -402,11 +405,13 @@ private fun EdgePanelSheetContent(
                             modifier = Modifier.weight(1f)
                         ) {
                             items(chosenApps, key = { it.key }) { app ->
+                                val itemBounds = remember { BoundsHolder() }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
+                                        .onGloballyPositioned { itemBounds.rect = it.boundsInRoot() }
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onLaunchApp(app) }
+                                        .clickable { onLaunchApp(app, itemBounds.rect) }
                                         .padding(6.dp)
                                 ) {
                                     AppIconImage(app = app, size = 46.dp, shape = RoundedCornerShape(14.dp))

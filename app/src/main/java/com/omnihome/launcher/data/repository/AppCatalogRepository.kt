@@ -29,11 +29,13 @@ import android.provider.Telephony
 import android.telecom.TelecomManager
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.omnihome.launcher.R
 import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.data.model.AppCategory
 import com.omnihome.launcher.data.model.AppEntry
 import com.omnihome.launcher.data.model.AppOverride
 import com.omnihome.launcher.data.model.ContactSearchResult
+import com.omnihome.launcher.data.model.OMNI_SETTINGS_ACTIVITY
 import com.omnihome.launcher.data.model.ShortcutEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -164,6 +166,30 @@ class AppCatalogRepository(private val context: Context) {
                 )
             }
         }
+        val settingsKey = "${context.packageName}/$OMNI_SETTINGS_ACTIVITY"
+        if (seen.add(settingsKey)) {
+            val ov = overrides[settingsKey]
+            val ownIcon = runCatching { pm.getApplicationIcon(context.packageName) }.getOrNull()
+                ?.let { renderShapeable(it) }
+            entries.add(
+                AppEntry(
+                    packageName = context.packageName,
+                    activityName = OMNI_SETTINGS_ACTIVITY,
+                    label = "OmniHome Settings",
+                    customLabel = ov?.customLabel,
+                    category = ov?.customCategory ?: AppCategory.SETTINGS,
+                    icon = ownIcon,
+                    iconPreShaped = false,
+                    isSystemApp = true,
+                    firstInstallTime = 0L,
+                    isHidden = ov?.isHidden ?: false,
+                    isLocked = ov?.isLocked ?: false,
+                    swipeUpKey = ov?.swipeUpKey,
+                    usageScore = ov?.usageScore ?: 0,
+                    lastUsed = ov?.lastUsed ?: 0L
+                )
+            )
+        }
         entries.sortedBy { it.displayName.lowercase() }
     }
 
@@ -229,7 +255,8 @@ class AppCatalogRepository(private val context: Context) {
         entry: AppEntry,
         sourceBounds: Rect? = null,
         sourceView: View? = null,
-        animStyle: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM
+        animStyle: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM,
+        reduceMotion: Boolean = false
     ): Boolean {
         return runCatching {
             val la = launcherApps
@@ -239,25 +266,32 @@ class AppCatalogRepository(private val context: Context) {
             } else {
                 Process.myUserHandle()
             }
-            val optionsBundle = buildLaunchOptions(sourceView, sourceBounds, animStyle)
+            val boundArg = if (animStyle.usesSourceBounds() && !reduceMotion) sourceBounds else null
+            val optionsBundle = buildLaunchOptions(sourceView, boundArg, animStyle, reduceMotion)
 
             if (la != null) {
-                la.startMainActivity(comp, userHandle, sourceBounds, optionsBundle)
+                la.startMainActivity(comp, userHandle, boundArg, optionsBundle)
             } else {
                 val intent = pm.getLaunchIntentForPackage(entry.packageName) ?: return false
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent, optionsBundle)
             }
             true
-        }.getOrElse { launchPackage(entry.packageName, sourceBounds, sourceView, animStyle) }
+        }.getOrElse { launchPackage(entry.packageName, sourceBounds, sourceView, animStyle, reduceMotion) }
     }
 
     private fun buildLaunchOptions(
         sourceView: View?,
         sourceBounds: Rect?,
-        animStyle: AppLaunchAnimStyle
+        animStyle: AppLaunchAnimStyle,
+        reduceMotion: Boolean = false
     ): android.os.Bundle? {
         if (animStyle == AppLaunchAnimStyle.NONE) return null
+        if (reduceMotion) {
+            return runCatching {
+                ActivityOptions.makeCustomAnimation(context, R.anim.omni_fade_enter, R.anim.omni_fade_exit).toBundle()
+            }.getOrNull()
+        }
         val validBounds = sourceView != null && sourceBounds != null &&
             sourceBounds.width() > 4 && sourceBounds.height() > 4
         return runCatching {
@@ -272,7 +306,9 @@ class AppCatalogRepository(private val context: Context) {
                             sourceBounds.width(),
                             sourceBounds.height()
                         ).toBundle()
-                    } else null
+                    } else {
+                        ActivityOptions.makeCustomAnimation(context, R.anim.omni_zoom_enter, R.anim.omni_zoom_exit).toBundle()
+                    }
                 }
                 AppLaunchAnimStyle.CLIP_REVEAL -> {
                     if (validBounds) {
@@ -283,14 +319,21 @@ class AppCatalogRepository(private val context: Context) {
                             sourceBounds.width(),
                             sourceBounds.height()
                         ).toBundle()
-                    } else null
+                    } else {
+                        ActivityOptions.makeCustomAnimation(context, R.anim.omni_zoom_enter, R.anim.omni_zoom_exit).toBundle()
+                    }
+                }
+                AppLaunchAnimStyle.IOS_ZOOM -> {
+                    ActivityOptions.makeCustomAnimation(context, R.anim.omni_ios_zoom_enter, R.anim.omni_ios_zoom_exit).toBundle()
+                }
+                AppLaunchAnimStyle.ZOOM -> {
+                    ActivityOptions.makeCustomAnimation(context, R.anim.omni_zoom_enter, R.anim.omni_zoom_exit).toBundle()
                 }
                 AppLaunchAnimStyle.SLIDE_UP -> {
-                    ActivityOptions.makeCustomAnimation(
-                        context,
-                        android.R.anim.fade_in,
-                        android.R.anim.fade_out
-                    ).toBundle()
+                    ActivityOptions.makeCustomAnimation(context, R.anim.omni_slide_up_enter, R.anim.omni_slide_up_exit).toBundle()
+                }
+                AppLaunchAnimStyle.FADE -> {
+                    ActivityOptions.makeCustomAnimation(context, R.anim.omni_fade_enter, R.anim.omni_fade_exit).toBundle()
                 }
                 AppLaunchAnimStyle.NONE -> null
             }
@@ -301,12 +344,14 @@ class AppCatalogRepository(private val context: Context) {
         packageName: String,
         sourceBounds: Rect? = null,
         sourceView: View? = null,
-        animStyle: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM
+        animStyle: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM,
+        reduceMotion: Boolean = false
     ): Boolean {
         return runCatching {
             val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val bundle = buildLaunchOptions(sourceView, sourceBounds, animStyle)
+            val boundArg = if (animStyle.usesSourceBounds() && !reduceMotion) sourceBounds else null
+            val bundle = buildLaunchOptions(sourceView, boundArg, animStyle, reduceMotion)
             context.startActivity(intent, bundle)
             true
         }.getOrDefault(false)

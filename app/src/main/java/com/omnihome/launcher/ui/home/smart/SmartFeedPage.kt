@@ -445,15 +445,15 @@ fun SmartFeedPage(vm: MainViewModel, settings: LauncherSettings) {
                                 item.source + if (item.time > 0L) {
                                     "  •  " + DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
                                 } else "",
-                                color = Color(0xB3FFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                item.title, color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+                                item.title, color = tokens.textPrimary, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)
                             )
                             if (item.summary.isNotBlank()) {
                                 Text(
-                                    item.summary, color = Color(0xCCFFFFFF), fontSize = 12.sp, lineHeight = 16.sp,
+                                    item.summary, color = tokens.textSecondary, fontSize = 12.sp, lineHeight = 16.sp,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp)
                                 )
                             }

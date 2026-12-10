@@ -26,13 +26,28 @@ enum class HapticsLevel(val title: String) {
 @Serializable
 enum class AppLaunchAnimStyle(val title: String) {
     SPRING_ZOOM("Spring Zoom"),
+    IOS_ZOOM("iOS Zoom"),
     CLIP_REVEAL("Clip Reveal"),
     SCALE_UP("Scale Up"),
+    ZOOM("Zoom"),
     SLIDE_UP("Slide Up"),
+    FADE("Fade"),
+    NONE("None");
+
+    fun usesSourceBounds(): Boolean =
+        this == SPRING_ZOOM || this == SCALE_UP || this == CLIP_REVEAL
+}
+
+@Serializable
+enum class AppCloseAnimStyle(val title: String) {
+    ZOOM_IN("Zoom in"),
+    FADE("Fade"),
+    SLIDE_DOWN("Slide down"),
     NONE("None")
 }
 
 data class AppLaunchTransitionState(
+    val appKey: String = "",
     val anchorX: Float = 0.5f,
     val anchorY: Float = 0.5f,
     val isOpening: Boolean = true,
@@ -45,7 +60,8 @@ data class MotionConfig(
     val speedScale: Float = 1f,
     val reduceMotion: Boolean = false,
     val hapticsLevel: HapticsLevel = HapticsLevel.LIGHT,
-    val appLaunchAnim: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM
+    val appLaunchAnim: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM,
+    val appCloseAnim: AppCloseAnimStyle = AppCloseAnimStyle.ZOOM_IN
 ) {
     fun <T> spatialSpring(
         stiffness: Float = OmniMotion.WORKBENCH_STIFFNESS,
@@ -125,6 +141,7 @@ object OmniMotion {
 }
 
 val LocalOmniMotion = staticCompositionLocalOf { MotionConfig() }
+val LocalOmniPulsingAppKey = staticCompositionLocalOf<String?> { null }
 
 fun performOmniHaptic(
     haptics: HapticFeedback,

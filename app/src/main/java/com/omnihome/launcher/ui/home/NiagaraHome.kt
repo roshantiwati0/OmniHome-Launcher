@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shop
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Lock
@@ -103,7 +104,9 @@ import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.components.AppPickerDialog
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.detectSwipesOverChildren
+import com.omnihome.launcher.ui.components.executeLauncherPageHit
 import com.omnihome.launcher.ui.components.homeGestures
+import com.omnihome.launcher.ui.components.matchLauncherPages
 import com.omnihome.launcher.ui.home.wave.WaveAlphabet
 import com.omnihome.launcher.ui.home.wave.WaveAppPopup
 import com.omnihome.launcher.ui.home.wave.WaveFavouritesEditor
@@ -291,8 +294,8 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
         }
     }
 
-    fun launchFromList(app: AppEntry) {
-        vm.launchApp(app)
+    fun launchFromList(app: AppEntry, rect: Rect? = null) {
+        vm.launchApp(app, rect)
         if (page == WavePage.ALL) {
             scope.launch {
                 delay(450)
@@ -317,6 +320,11 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
             editingPopupKey = null
             addingFavourite = false
             goHome()
+        }
+    }
+    LaunchedEffect(Unit) {
+        vm.editHomeEvents.collect {
+            page = WavePage.EDIT
         }
     }
     // "app drawer" in this style is the full alphabetical list
@@ -427,7 +435,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                                     settings = settings,
                                                     look = look,
                                                     large = true,
-                                                    onClick = { launchFromList(app) },
+                                                    onClick = { rect -> launchFromList(app, rect) },
                                                     onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
                                                     onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
                                                     onOpenPopup = { rect -> openPopup(app, rect) },
@@ -532,7 +540,20 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                 )
                             }
                         }
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "OmniHome Settings",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x40000000))
+                                .clickable { vm.setSettingsOpen(true) }
+                                .padding(9.dp)
+                        )
                     }
+                    val pageHits = remember(q) { matchLauncherPages(q) }
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(top = 12.dp, bottom = 160.dp),
@@ -540,6 +561,13 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                             .fillMaxSize()
                             .imePadding()
                     ) {
+                        if (pageHits.isNotEmpty()) {
+                            items(pageHits, key = { "#page_${it.kind}" }) { hit ->
+                                WaveActionRow(hit.icon, hit.title, hit.subtitle, look) {
+                                    executeLauncherPageHit(hit.kind, vm)
+                                }
+                            }
+                        }
                         items(shown, key = { it.key }) { app ->
                             WaveRow(
                                 app = app,
@@ -548,7 +576,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                 settings = settings,
                                 look = look,
                                 large = false,
-                                onClick = { launchFromList(app) },
+                                onClick = { rect -> launchFromList(app, rect) },
                                 onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
                                 onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
                                 onOpenPopup = { rect -> openPopup(app, rect) },
@@ -852,7 +880,7 @@ private fun WaveRow(
     settings: LauncherSettings,
     look: WaveLook,
     large: Boolean,
-    onClick: () -> Unit,
+    onClick: (Rect) -> Unit,
     onLongPress: (Rect) -> Unit,
     onSwipe: (right: Boolean, rect: Rect) -> Unit,
     onOpenPopup: (Rect) -> Unit,
@@ -912,7 +940,7 @@ private fun WaveRow(
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
+                onClick = { onClick(bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongPress(bounds.rect)
@@ -971,7 +999,7 @@ private fun WaveRow(
                         modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                             // several notifications open the pop-up, a single one opens itself
                             if (notes.size > 1) onOpenPopup(bounds.rect)
-                            else if (!OmniNotificationListenerService.openNotification(notes.first().key)) onClick()
+                            else if (!OmniNotificationListenerService.openNotification(notes.first().key)) onClick(bounds.rect)
                         }
                     )
                 }

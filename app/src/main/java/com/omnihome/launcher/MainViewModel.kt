@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.view.View
 import com.omnihome.launcher.services.TodoReminderReceiver
+import com.omnihome.launcher.ui.components.AppCloseAnimStyle
 import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.ui.components.AppLaunchTransitionState
 import com.omnihome.launcher.ui.extras.LayoutSnapshotHelper
@@ -131,6 +132,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isHomeMenuOpen = MutableStateFlow(false)
     val isHomeMenuOpen: StateFlow<Boolean> = _isHomeMenuOpen.asStateFlow()
 
+    private val _isStylePickerOpen = MutableStateFlow(false)
+    val isStylePickerOpen: StateFlow<Boolean> = _isStylePickerOpen.asStateFlow()
+
+    private val _activeStyleHint = MutableStateFlow<HomeMode?>(null)
+    val activeStyleHint: StateFlow<HomeMode?> = _activeStyleHint.asStateFlow()
+
+    private val _editHomeEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val editHomeEvents: SharedFlow<Unit> = _editHomeEvents.asSharedFlow()
+
     private val _openFolderId = MutableStateFlow<String?>(null)
     val openFolderId: StateFlow<String?> = _openFolderId.asStateFlow()
 
@@ -156,8 +166,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _settingsInitialTab = MutableStateFlow(0)
     val settingsInitialTab: StateFlow<Int> = _settingsInitialTab.asStateFlow()
 
+    private val _settingsInitialCategory = MutableStateFlow<String?>(null)
+    val settingsInitialCategory: StateFlow<String?> = _settingsInitialCategory.asStateFlow()
+
     private val _appLaunchTransition = MutableStateFlow<AppLaunchTransitionState?>(null)
     val appLaunchTransition: StateFlow<AppLaunchTransitionState?> = _appLaunchTransition.asStateFlow()
+
+    private val _pulsingAppKey = MutableStateFlow<String?>(null)
+    val pulsingAppKey: StateFlow<String?> = _pulsingAppKey.asStateFlow()
+
+    private var pendingReturnTransition: AppLaunchTransitionState? = null
+    private var activityPausedForLaunch = false
 
     private val _lockedAppPending = MutableStateFlow<AppEntry?>(null)
     val lockedAppPending: StateFlow<AppEntry?> = _lockedAppPending.asStateFlow()
@@ -324,12 +343,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun launchKey(key: String, sourceBounds: Rect? = null) {
         val match = appMap.value[key]
-        if (match != null) launchApp(match, sourceBounds) else catalogRepo.launchPackage(key.substringBefore("/"))
+        if (match != null) launchApp(match, sourceBounds)
+        else {
+            val m = settings.value.motion
+            catalogRepo.launchPackage(key.substringBefore("/"), sourceBounds?.toAndroidRect(), rootViewRef, m.appLaunchAnim, m.reduceMotion)
+        }
     }
 
     fun launchPackage(pkg: String) {
         val match = apps.value.firstOrNull { it.packageName == pkg }
-        if (match != null) launchApp(match) else catalogRepo.launchPackage(pkg)
+        if (match != null) launchApp(match)
+        else {
+            val m = settings.value.motion
+            catalogRepo.launchPackage(pkg, null, rootViewRef, m.appLaunchAnim, m.reduceMotion)
+        }
     }
 
     fun unlockPendingAppAndLaunch() {
@@ -346,6 +373,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun performActualLaunch(entry: AppEntry, sourceBounds: android.graphics.Rect? = null) {
+        if (entry.isVirtualSettings) {
+            closeTransientOverlays()
+            setSettingsOpen(true)
+            return
+        }
         val motion = settings.value.motion
         val animStyle = motion.appLaunchAnim
         val viewW = (rootViewRef?.width ?: 1080).coerceAtLeast(1).toFloat()
@@ -356,13 +388,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ny = if (sourceBounds != null && sourceBounds.height() > 4) {
             (sourceBounds.exactCenterY() / viewH).coerceIn(0.08f, 0.92f)
         } else 0.5f
-        if (!catalogRepo.launchApp(entry, sourceBounds, rootViewRef, animStyle)) {
+        if (!catalogRepo.launchApp(entry, sourceBounds, rootViewRef, animStyle, motion.reduceMotion)) {
             showToast("Could not open ${entry.displayName}")
             return
         }
         val token = System.currentTimeMillis()
+        val launchState = AppLaunchTransitionState(
+            appKey = entry.key,
+            anchorX = nx,
+            anchorY = ny,
+            isOpening = true,
+            token = token
+        )
+        pendingReturnTransition = launchState
+        activityPausedForLaunch = false
         if (animStyle != AppLaunchAnimStyle.NONE && !motion.reduceMotion) {
-            _appLaunchTransition.value = AppLaunchTransitionState(anchorX = nx, anchorY = ny, isOpening = true, token = token)
+            _appLaunchTransition.value = launchState
         }
         viewModelScope.launch {
             delay(350)
@@ -376,8 +417,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ))
                 )
             }
-            // Fallback clear if the target stayed in-app or system consumed resume
-            delay(900)
+            // Only clear if the user never actually left OmniHome (e.g. launch failed/blocked)
+            delay(1600)
+            if (!activityPausedForLaunch && pendingReturnTransition?.token == token) {
+                pendingReturnTransition = null
+            }
             if (_appLaunchTransition.value?.let { it.token == token && it.isOpening } == true) {
                 _appLaunchTransition.value = null
             }
@@ -530,8 +574,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // -------------------------------------------------------------- settings
 
     fun setHomeMode(mode: HomeMode) {
+        val prev = settings.value.homeMode
         closeAllOverlays()
         updateSettings { it.copy(homeMode = mode) }
+        if (prev != mode && mode.name !in settings.value.shownStyleHints) {
+            _activeStyleHint.value = mode
+        }
+    }
+
+    fun dismissStyleHint() {
+        val m = _activeStyleHint.value ?: return
+        _activeStyleHint.value = null
+        if (m.name !in settings.value.shownStyleHints) {
+            updateSettings { s ->
+                if (m.name in s.shownStyleHints) s
+                else s.copy(shownStyleHints = s.shownStyleHints + m.name)
+            }
+        }
+    }
+
+    fun setStylePickerOpen(open: Boolean) {
+        if (open) _isHomeMenuOpen.value = false
+        _isStylePickerOpen.value = open
+    }
+
+    fun requestEditHome() {
+        closeTransientOverlays()
+        _editHomeEvents.tryEmit(Unit)
     }
 
     fun cycleHomeMode() {
@@ -1075,7 +1144,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setControlCenterOpen(open: Boolean) { _isControlCenterOpen.value = open }
     fun setStudioOpen(open: Boolean) { _isStudioOpen.value = open }
     fun setSettingsOpen(open: Boolean) {
-        if (open) _settingsInitialTab.value = 0
+        if (open) {
+            _settingsInitialTab.value = 0
+            _settingsInitialCategory.value = null
+        }
         _isSettingsOpen.value = open
     }
     fun setHomeMenuOpen(open: Boolean) { _isHomeMenuOpen.value = open }
@@ -1085,7 +1157,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSettingsTab(tabIndex: Int) {
+        _settingsInitialCategory.value = null
         _settingsInitialTab.value = tabIndex
+        _isSettingsOpen.value = true
+    }
+
+    fun openSettingsCategory(categoryId: String) {
+        _settingsInitialCategory.value = categoryId
         _isSettingsOpen.value = true
     }
 
@@ -1195,24 +1273,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Saved Workbench set not found")
             return
         }
-        val resolved = set.appKeys.mapNotNull { appMap.value[it] }
+        val resolved = set.appKeys.mapNotNull { appMap.value[it] }.filterNot { it.isVirtualSettings }
         if (resolved.isEmpty()) {
             _workbenchDraft.value = set
             setWorkbenchOpen(true)
             return
         }
         markWorkbenchSetLaunched(set)
-        when (val result = WorkbenchLauncher.launchSet(app, resolved, set.layout, set.splitX, set.splitY, set.floatingRect)) {
-            is WorkbenchLaunchResult.FreeformLaunched -> showToast("Launched ${result.launchedCount}/${result.requestedCount} windows")
-            is WorkbenchLaunchResult.AdjacentFallbackLaunched -> showToast("Opened ${result.launchedCount} apps side-by-side")
-            is WorkbenchLaunchResult.FirstAppFallback -> {
-                showToast("Freeform off - opened ${result.appLabel}")
-                if (result.showGuide && !settings.value.workbenchGuideShown) {
+        viewModelScope.launch {
+            when (val result = WorkbenchLauncher.launchSet(app, resolved, set.layout, set.splitX, set.splitY, set.floatingRect)) {
+                is WorkbenchLaunchResult.SplitLaunched -> {
+                    showToast(
+                        if (result.splitToggleWorked) "Opened ${result.appA} & ${result.appB} in split screen"
+                        else "Started ${result.appA} & ${result.appB}"
+                    )
+                }
+                is WorkbenchLaunchResult.FreeformLaunched -> showToast("Launched ${result.launchedCount}/${result.requestedCount} windows")
+                is WorkbenchLaunchResult.NeedsAccessibility -> {
                     _workbenchDraft.value = set
                     setWorkbenchOpen(true)
+                    showToast("Allow OmniHome Accessibility in Workbench for 2-app split screen")
                 }
+                is WorkbenchLaunchResult.NeedsFreeformForMulti -> {
+                    _workbenchDraft.value = set
+                    setWorkbenchOpen(true)
+                    showToast("Enable Developer options freeform or use 2-app split screen")
+                }
+                is WorkbenchLaunchResult.AdjacentFallbackLaunched -> showToast("Opened ${result.launchedCount} apps side-by-side")
+                is WorkbenchLaunchResult.FirstAppFallback -> {
+                    showToast(if (result.showGuide) "Freeform off - opened ${result.appLabel}" else "Opened ${result.appLabel}")
+                    if (result.showGuide && !settings.value.workbenchGuideShown) {
+                        _workbenchDraft.value = set
+                        setWorkbenchOpen(true)
+                    }
+                }
+                is WorkbenchLaunchResult.Failed -> showToast(result.reason)
             }
-            is WorkbenchLaunchResult.Failed -> showToast(result.reason)
         }
     }
 
@@ -1358,6 +1454,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isControlCenterOpen.value = false
         _isStudioOpen.value = false
         _isSettingsOpen.value = false
+        _isStylePickerOpen.value = false
+        _activeStyleHint.value = null
         _lockedAppPending.value = null
         _editingAppKey.value = null
         _editingWidgetId.value = null
@@ -1368,7 +1466,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun anyOverlayOpen(): Boolean =
         _isDrawerOpen.value || _isSearchOpen.value || _isControlCenterOpen.value || _isStudioOpen.value ||
-            _isSettingsOpen.value || _isHomeMenuOpen.value || _openFolderId.value != null || _lockedAppPending.value != null ||
+            _isSettingsOpen.value || _isHomeMenuOpen.value || _isStylePickerOpen.value || _activeStyleHint.value != null ||
+            _openFolderId.value != null || _lockedAppPending.value != null ||
             _hiddenVaultOpen.value || _vaultPrompt.value || _appMenu.value != null || _widgetMenu.value != null ||
             _editingAppKey.value != null || _editingWidgetId.value != null || _widgetPickerTarget.value != null || _isWorkbenchOpen.value || _isEdgePanelOpen.value || _isLockPageOpen.value
 
@@ -1388,6 +1487,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isWorkbenchOpen.value -> _isWorkbenchOpen.value = false
             _isEdgePanelOpen.value -> _isEdgePanelOpen.value = false
             _isLockPageOpen.value -> _isLockPageOpen.value = false
+            _activeStyleHint.value != null -> dismissStyleHint()
+            _isStylePickerOpen.value -> _isStylePickerOpen.value = false
             _isStudioOpen.value -> _isStudioOpen.value = false
             _isSettingsOpen.value -> _isSettingsOpen.value = false
             _isControlCenterOpen.value -> _isControlCenterOpen.value = false
@@ -1510,20 +1611,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (st is UpdateState.UpToDate || (st is UpdateState.Failed && st.info == null)) _updateState.value = UpdateState.Idle
     }
 
+    fun onActivityPaused() {
+        if (pendingReturnTransition != null) {
+            activityPausedForLaunch = true
+        }
+        if (_appLaunchTransition.value?.isOpening == true) {
+            _appLaunchTransition.value = null
+        }
+    }
+
     /** Called by the activity every time it returns to the front. */
     fun onActivityResumed() {
         _resumeTick.value += 1
-        val curTrans = _appLaunchTransition.value
-        if (curTrans != null && curTrans.isOpening) {
-            val closing = curTrans.copy(isOpening = false)
-            _appLaunchTransition.value = closing
-            val clearMs = (360f * settings.value.motion.speedScale.coerceIn(0.5f, 2f)).toLong().coerceIn(140L, 700L)
-            viewModelScope.launch {
-                delay(clearMs)
-                if (_appLaunchTransition.value?.token == closing.token) {
-                    _appLaunchTransition.value = null
+        val pending = pendingReturnTransition
+        if (activityPausedForLaunch && pending != null) {
+            pendingReturnTransition = null
+            activityPausedForLaunch = false
+            val motion = settings.value.motion
+            if (motion.appCloseAnim != AppCloseAnimStyle.NONE && !motion.reduceMotion) {
+                val closing = pending.copy(isOpening = false, token = System.currentTimeMillis())
+                _appLaunchTransition.value = closing
+                _pulsingAppKey.value = pending.appKey
+                val clearMs = (440f * motion.speedScale.coerceIn(0.5f, 2f)).toLong().coerceIn(220L, 950L)
+                viewModelScope.launch {
+                    delay(clearMs)
+                    if (_appLaunchTransition.value?.token == closing.token) {
+                        _appLaunchTransition.value = null
+                    }
+                    if (_pulsingAppKey.value == closing.appKey) {
+                        _pulsingAppKey.value = null
+                    }
                 }
             }
+        } else {
+            pendingReturnTransition = null
+            activityPausedForLaunch = false
         }
         val s = settings.value
         if (settingsLoaded.value && s.onboardingDone) {

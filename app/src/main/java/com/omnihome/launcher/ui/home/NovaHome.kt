@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +22,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +92,7 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
 
     LaunchedEffect(Unit) {
         vm.homeEvents.collect {
+            ui.editMode = false
             ui.itemMenu = null
             ui.resizeId = null
             val s = settingsState.value
@@ -100,11 +105,18 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
             }
         }
     }
+    LaunchedEffect(Unit) {
+        vm.editHomeEvents.collect {
+            ui.editMode = true
+        }
+    }
 
-    BackHandler(enabled = ui.itemMenu != null || ui.resizeId != null || pagerState.currentPage != defaultPage) {
+    BackHandler(enabled = ui.editMode || ui.itemMenu != null || ui.resizeId != null || pagerState.currentPage != defaultPage) {
         if (ui.itemMenu != null || ui.resizeId != null) {
             ui.itemMenu = null
             ui.resizeId = null
+        } else if (ui.editMode) {
+            ui.editMode = false
         } else {
             goDefault()
         }
@@ -153,28 +165,62 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
             extraPage = {},
             nova = nova,
             onGesture = runGesture,
-            onItemTap = { item ->
+            onItemTap = { item, rect ->
                 val first = if (item.type == GridItemType.FOLDER && item.ref in nova.folderTapFirst) {
                     settings.folders.firstOrNull { it.id == item.ref }?.appKeys?.firstOrNull()
                 } else null
                 if (first != null) {
-                    vm.launchKey(first)
+                    vm.launchKey(first, rect)
                     true
                 } else {
                     false
                 }
             },
-            onItemSwipeDown = { item ->
+            onItemSwipeDown = { item, rect ->
                 val target = if (item.type == GridItemType.APP) nova.iconSwipeDown[item.ref] else null
                 if (target != null) {
-                    vm.launchKey(target)
+                    vm.launchKey(target, rect)
                     true
                 } else {
                     false
                 }
             }
         )
-        if (nova.searchBar && ui.dragItem == null) {
+        if (ui.editMode) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xA6121520))
+                        .clickable { vm.openWidgetPicker(false) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Widget", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(LocalOmniTokens.current.accent)
+                        .clickable { ui.editMode = false }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Done", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (nova.searchBar && ui.dragItem == null) {
             val sbMod = if (nova.searchBarBottom) {
                 Modifier
                     .align(Alignment.BottomCenter)

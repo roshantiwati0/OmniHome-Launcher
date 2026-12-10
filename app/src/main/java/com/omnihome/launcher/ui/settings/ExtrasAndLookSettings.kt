@@ -142,6 +142,50 @@ fun MotionAndWorkbenchSettingsSection(vm: MainViewModel, settings: LauncherSetti
 
 @Composable
 fun LookAndThemeSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
+    AppearanceAndGlassSettingsCard(vm, settings)
+    WallpaperExtrasSettingsSection(vm, settings)
+}
+
+@Composable
+fun AppearanceAndGlassSettingsCard(vm: MainViewModel, settings: LauncherSettings) {
+    val look = settings.look
+    SectionCard("Appearance & Glass") {
+        ChoiceRow(
+            title = "Launcher appearance",
+            options = ThemeAppearance.entries,
+            selected = look.appearance,
+            label = { it.title }
+        ) { ap ->
+            vm.updateSettings { it.copy(look = it.look.copy(appearance = ap)) }
+        }
+        SwitchRow(
+            title = "Liquid Glass",
+            checked = look.liquidGlass,
+            subtitle = "Translucent glossy surface on dock, folders, widgets & panels"
+        ) { on ->
+            vm.updateSettings { it.copy(look = it.look.copy(liquidGlass = on)) }
+        }
+        ChoiceRow(
+            title = "Icon look",
+            options = IconLookStyle.entries,
+            selected = look.iconLook,
+            label = { it.title }
+        ) { style ->
+            vm.updateSettings { it.copy(look = it.look.copy(iconLook = style)) }
+        }
+        ChoiceRow(
+            title = "Launcher & label font",
+            options = WidgetFont.entries,
+            selected = look.launcherFont,
+            label = { it.title }
+        ) { font ->
+            vm.updateSettings { it.copy(look = it.look.copy(launcherFont = font)) }
+        }
+    }
+}
+
+@Composable
+fun WallpaperExtrasSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
     val context = LocalContext.current
     val tokens = LocalOmniTokens.current
     val look = settings.look
@@ -204,40 +248,6 @@ fun LookAndThemeSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
                     )
                 }
             }
-        }
-    }
-
-    SectionCard("Appearance & Glass") {
-        ChoiceRow(
-            title = "Launcher appearance",
-            options = ThemeAppearance.entries,
-            selected = look.appearance,
-            label = { it.title }
-        ) { ap ->
-            vm.updateSettings { it.copy(look = it.look.copy(appearance = ap)) }
-        }
-        SwitchRow(
-            title = "Liquid Glass",
-            checked = look.liquidGlass,
-            subtitle = "Translucent glossy surface on dock, folders, widgets & panels"
-        ) { on ->
-            vm.updateSettings { it.copy(look = it.look.copy(liquidGlass = on)) }
-        }
-        ChoiceRow(
-            title = "Icon look",
-            options = IconLookStyle.entries,
-            selected = look.iconLook,
-            label = { it.title }
-        ) { style ->
-            vm.updateSettings { it.copy(look = it.look.copy(iconLook = style)) }
-        }
-        ChoiceRow(
-            title = "Launcher & label font",
-            options = WidgetFont.entries,
-            selected = look.launcherFont,
-            label = { it.title }
-        ) { font ->
-            vm.updateSettings { it.copy(look = it.look.copy(launcherFont = font)) }
         }
     }
 

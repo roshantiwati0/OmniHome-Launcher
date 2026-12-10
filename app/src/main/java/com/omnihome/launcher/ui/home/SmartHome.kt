@@ -73,7 +73,9 @@ import com.omnihome.launcher.ui.components.FolderIconImage
 import com.omnihome.launcher.ui.components.IconLabel
 import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.MultiAppPickerDialog
+import com.omnihome.launcher.ui.components.executeLauncherPageHit
 import com.omnihome.launcher.ui.components.homeGestures
+import com.omnihome.launcher.ui.components.matchLauncherPages
 import com.omnihome.launcher.ui.home.smart.SmartCategory
 import com.omnihome.launcher.ui.home.smart.SmartCategoryDialog
 import com.omnihome.launcher.ui.home.smart.SmartChoiceDialog
@@ -167,6 +169,12 @@ private fun SmartPager(
             homeFolderMenu = null
             creatingHomeFolderForKey = null
             pagerState.animateScrollToPage(homeIndex)
+        }
+    }
+    LaunchedEffect(Unit) {
+        vm.editHomeEvents.collect {
+            pagerState.animateScrollToPage(homeIndex)
+            reorderMode = true
         }
     }
     // "app drawer" in this style is the app page
@@ -516,17 +524,17 @@ private fun SmartHomePage(
                     .clickable { media.packageName?.let { vm.launchPackage(it) } }
                     .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
             ) {
-                Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.MusicNote, null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
                 Column(
                     Modifier
                         .weight(1f)
                         .padding(horizontal = 10.dp)
                 ) {
-                    Text(media.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (media.artist.isNotBlank()) Text(media.artist, color = Color(0xCCFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(media.title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (media.artist.isNotBlank()) Text(media.artist, color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                RoundIconButton(if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow) { OmniNotificationListenerService.togglePlayPause() }
-                RoundIconButton(Icons.Rounded.SkipNext) { OmniNotificationListenerService.skipNext() }
+                RoundIconButton(if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tint = tokens.textPrimary) { OmniNotificationListenerService.togglePlayPause() }
+                RoundIconButton(Icons.Rounded.SkipNext, tint = tokens.textPrimary) { OmniNotificationListenerService.skipNext() }
             }
         }
 
@@ -547,7 +555,7 @@ private fun SmartHomePage(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         "Create folder",
-                        color = Color.White,
+                        color = tokens.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
@@ -567,18 +575,18 @@ private fun SmartHomePage(
                     .padding(bottom = 10.dp)
                     .clip(CircleShape)
                     .background(tokens.glassSurface.copy(alpha = 0.78f))
-                    .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                    .border(1.dp, tokens.glassStroke, CircleShape)
                     .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
             ) {
-                Text("Drag apps to reorder", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("Drag apps to reorder", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text(
                     "+ Folder",
-                    color = Color.White,
+                    color = tokens.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0x28FFFFFF))
+                        .background(tokens.textPrimary.copy(alpha = 0.14f))
                         .clickable { onCreateFolder() }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
@@ -615,7 +623,7 @@ private fun SmartHomePage(
                         val doubleKey = cfg.doubleTap[app.key]?.takeIf { it in appMap }
                         val popupId = cfg.popupWidgets[app.key]?.takeIf { id -> settings.widgets.any { it.id == id } }
                         val onDouble: (() -> Unit)? = if (doubleKey != null) {
-                            { vm.launchKey(doubleKey) }
+                            { vm.launchKey(doubleKey, appBounds[app.key]) }
                         } else null
                         val isDragged = dragKey == app.key
                         val isHoverTarget = dragKey != null && hoverKey == app.key && dragKey != app.key
@@ -646,7 +654,7 @@ private fun SmartHomePage(
                                 iconSize = size,
                                 showLabel = label,
                                 onTap = {
-                                    if (!reorderMode) vm.launchApp(app)
+                                    if (!reorderMode) vm.launchApp(app, appBounds[app.key])
                                 },
                                 onDoubleTap = if (reorderMode) null else onDouble,
                                 onSwipeUp = if (reorderMode) null else {
@@ -775,14 +783,14 @@ private fun SmartHomePage(
                     .clickable { vm.setSearchOpen(true) }
                     .padding(start = 18.dp, end = 6.dp)
             ) {
-                Icon(Icons.Rounded.Search, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Search, null, tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
                 Text(
-                    "Search", color = Color(0xD9FFFFFF), fontSize = 15.sp,
+                    "Search", color = tokens.textSecondary, fontSize = 15.sp,
                     modifier = Modifier
                         .weight(1f)
                         .padding(start = 12.dp)
                 )
-                RoundIconButton(Icons.Rounded.Apps, onClick = onOpenApps)
+                RoundIconButton(Icons.Rounded.Apps, tint = tokens.textPrimary, onClick = onOpenApps)
             }
             Spacer(Modifier.height(14.dp))
         }
@@ -790,14 +798,14 @@ private fun SmartHomePage(
 }
 
 @Composable
-private fun RoundIconButton(icon: ImageVector, size: Dp = 40.dp, onClick: () -> Unit) {
+private fun RoundIconButton(icon: ImageVector, size: Dp = 40.dp, tint: Color = Color.White, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
             .clickable(onClick = onClick)
-    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(if (size <= 36.dp) 20.dp else 22.dp)) }
+    ) { Icon(icon, null, tint = tint, modifier = Modifier.size(if (size <= 36.dp) 20.dp else 22.dp)) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -912,16 +920,17 @@ private fun CategoryTab(
                 onLongClick()
             }
         )
+    val tabInk = if (active) Color.White else tokens.textPrimary
     if (vertical) {
         Box(contentAlignment = Alignment.Center, modifier = mod.size(46.dp)) {
-            Icon(icon, name, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(icon, name, tint = tabInk, modifier = Modifier.size(22.dp))
         }
     } else {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = mod.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = tabInk, modifier = Modifier.size(20.dp))
             if (active || showName) {
                 Text(
-                    name, color = Color.White, fontSize = 13.sp, maxLines = 1,
+                    name, color = tabInk, fontSize = 13.sp, maxLines = 1,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.padding(start = 6.dp)
                 )
@@ -941,7 +950,7 @@ private fun SmartAppRow(app: AppEntry, settings: LauncherSettings, vm: MainViewM
             .fillMaxWidth()
             .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
             .combinedClickable(
-                onClick = { vm.launchApp(app) },
+                onClick = { vm.launchApp(app, bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))
@@ -1206,6 +1215,8 @@ private fun SmartAppPage(vm: MainViewModel, settings: LauncherSettings, apps: Li
                 )
                 Spacer(Modifier.width(4.dp))
                 RoundIconButton(Icons.Rounded.Search, size = 36.dp) { vm.setSearchOpen(true) }
+                Spacer(Modifier.width(4.dp))
+                RoundIconButton(Icons.Rounded.Settings, size = 36.dp) { vm.setSettingsOpen(true) }
             }
             if (shown.isEmpty() && folderList.isEmpty() && selected != null) {
                 Text(
@@ -1501,6 +1512,7 @@ private fun SmartSearchPage(
     val q = query.trim()
     val visible = remember(apps) { apps.filter { !it.isHidden } }
     val math = remember(q) { if (q.isEmpty()) null else SmartMathEvaluator.evaluate(q) }
+    val pageHits = remember(q) { matchLauncherPages(q) }
     val matches = remember(visible, q) {
         if (q.isEmpty()) visible.sortedByDescending { it.usageScore }.take(12)
         else visible.filter { it.displayName.contains(q, ignoreCase = true) }
@@ -1524,16 +1536,16 @@ private fun SmartSearchPage(
                 .background(tokens.glassSurface.copy(alpha = 0.65f))
                 .padding(horizontal = 16.dp)
         ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) Text("Search apps, calc or web", color = Color(0x99FFFFFF), fontSize = 15.sp)
+                if (query.isEmpty()) Text("Search apps, calc or web", color = tokens.textSecondary, fontSize = 15.sp)
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                    cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(color = tokens.textPrimary, fontSize = 15.sp),
+                    cursorBrush = SolidColor(tokens.accent),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1541,7 +1553,7 @@ private fun SmartSearchPage(
                 Icon(
                     Icons.Rounded.Close,
                     contentDescription = "Clear",
-                    tint = Color.White,
+                    tint = tokens.textPrimary,
                     modifier = Modifier.size(18.dp).clickable { query = "" }
                 )
             }
@@ -1561,6 +1573,28 @@ private fun SmartSearchPage(
                 Text("${math.expression} = ${math.result}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(10.dp))
+        }
+        if (pageHits.isNotEmpty()) {
+            pageHits.forEach { hit ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tokens.glassSurface.copy(alpha = 0.72f))
+                        .clickable { executeLauncherPageHit(hit.kind, vm) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Icon(hit.icon, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(hit.title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(hit.subtitle, color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),

@@ -204,8 +204,8 @@ private class DesktopEnv(
     val gesture: (String) -> Boolean,
     /** Rotation and double-tap-swipe are only looked for when the host handles them. */
     val extraGestures: () -> Boolean,
-    val onItemTap: (GridItem) -> Boolean,
-    val onItemSwipeDown: (GridItem) -> Boolean,
+    val onItemTap: (GridItem, Rect) -> Boolean,
+    val onItemSwipeDown: (GridItem, Rect) -> Boolean,
     val rootOrigin: () -> Offset = { Offset.Zero }
 )
 
@@ -482,27 +482,29 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                                     }
                                     if (inBadge) ui.removeAsk = hit
                                     event.changes.forEach { it.consume() }
-                                } else if (!env.onItemTap(hit)) {
+                                } else {
                                     val rootRect = g.rectOf(hit).translate(env.rootOrigin())
-                                    when (hit.type) {
-                                        GridItemType.APP -> env.vm.launchKey(hit.ref, rootRect)
-                                        GridItemType.FOLDER -> {
-                                            val curS = env.settings()
-                                            val folder = curS.folders.firstOrNull { it.id == hit.ref }
-                                            if (folder != null && (folder.id in curS.bigFolders || hit.spanX >= 2 || hit.spanY >= 2)) {
-                                                val itemRect = g.rectOf(hit)
-                                                val rx = ((start.x - itemRect.left) / itemRect.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                                val ry = ((start.y - itemRect.top) / itemRect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                                when (val res = resolveBigFolderTap(folder, rx, ry)) {
-                                                    is BigFolderTapResult.LaunchApp -> env.vm.launchKey(res.appKey, rootRect)
-                                                    BigFolderTapResult.OpenFolder -> env.vm.setOpenFolder(hit.ref, rootRect)
+                                    if (!env.onItemTap(hit, rootRect)) {
+                                        when (hit.type) {
+                                            GridItemType.APP -> env.vm.launchKey(hit.ref, rootRect)
+                                            GridItemType.FOLDER -> {
+                                                val curS = env.settings()
+                                                val folder = curS.folders.firstOrNull { it.id == hit.ref }
+                                                if (folder != null && (folder.id in curS.bigFolders || hit.spanX >= 2 || hit.spanY >= 2)) {
+                                                    val itemRect = g.rectOf(hit)
+                                                    val rx = ((start.x - itemRect.left) / itemRect.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    val ry = ((start.y - itemRect.top) / itemRect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    when (val res = resolveBigFolderTap(folder, rx, ry)) {
+                                                        is BigFolderTapResult.LaunchApp -> env.vm.launchKey(res.appKey, rootRect)
+                                                        BigFolderTapResult.OpenFolder -> env.vm.setOpenFolder(hit.ref, rootRect)
+                                                    }
+                                                } else {
+                                                    env.vm.setOpenFolder(hit.ref, rootRect)
                                                 }
-                                            } else {
-                                                env.vm.setOpenFolder(hit.ref, rootRect)
                                             }
+                                            GridItemType.WORKBENCH_SET -> env.vm.launchWorkbenchSetById(hit.ref)
+                                            GridItemType.WIDGET -> Unit
                                         }
-                                        GridItemType.WORKBENCH_SET -> env.vm.launchWorkbenchSetById(hit.ref)
-                                        GridItemType.WIDGET -> Unit
                                     }
                                 }
                             } else if (ui.editMode) {
@@ -580,7 +582,7 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                                 else env.onSwipeUp(hit)
                             } else if (afterTap && env.gesture("doubleTapSwipeDown")) {
                                 lastTapTime = 0L
-                            } else if (hit == null || !env.onItemSwipeDown(hit)) {
+                            } else if (hit == null || !env.onItemSwipeDown(hit, g.rectOf(hit).translate(env.rootOrigin()))) {
                                 env.onSwipeDown(start.x / g.width, start.y / g.height)
                             }
                         }
@@ -680,9 +682,9 @@ fun DesktopHost(
     /** Named gestures (double tap, pinch, rotate...). Returns false when nothing is set for one. */
     onGesture: ((id: String) -> Boolean)? = null,
     /** Return true to replace what a tap on an item normally does. */
-    onItemTap: ((GridItem) -> Boolean)? = null,
+    onItemTap: ((GridItem, Rect) -> Boolean)? = null,
     /** Return true when a swipe down that started on an item was used up. */
-    onItemSwipeDown: ((GridItem) -> Boolean)? = null,
+    onItemSwipeDown: ((GridItem, Rect) -> Boolean)? = null,
     bottomReserve: Dp = 0.dp) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -795,8 +797,8 @@ fun DesktopHost(
                     if (handler != null) handler(id) else runSharedGesture(vm, settingsState.value.gestures, id)
                 },
                 extraGestures = { gestureState.value != null },
-                onItemTap = { item -> itemTapState.value?.invoke(item) ?: false },
-                onItemSwipeDown = { item -> itemSwipeDownState.value?.invoke(item) ?: false },
+                onItemTap = { item, rect -> itemTapState.value?.invoke(item, rect) ?: false },
+                onItemSwipeDown = { item, rect -> itemSwipeDownState.value?.invoke(item, rect) ?: false },
                 rootOrigin = { rootOrigin }
             )
         }

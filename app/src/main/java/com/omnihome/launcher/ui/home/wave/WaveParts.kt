@@ -3,6 +3,8 @@ package com.omnihome.launcher.ui.home.wave
 import android.app.AlarmManager
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,6 +84,7 @@ import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.LabelShadow
+import com.omnihome.launcher.ui.components.LocalOmniPulsingAppKey
 import com.omnihome.launcher.ui.components.longPressOverChildren
 import com.omnihome.launcher.ui.theme.LocalOmniIsLight
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
@@ -160,6 +164,16 @@ fun WaveIcon(
     modifier: Modifier = Modifier,
     iconLook: WaveIconLook = WaveIconLook.ORIGINAL
 ) {
+    val pulseScale by animateFloatAsState(
+        targetValue = if (LocalOmniPulsingAppKey.current == app.key) 1.18f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
+        label = "wave_icon_pulse"
+    )
+    val pulsedModifier = if (pulseScale != 1f) {
+        modifier.graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
+    } else {
+        modifier
+    }
     if (iconLook == WaveIconLook.THEMED) {
         val scheme = MaterialTheme.colorScheme
         val isLight = LocalOmniIsLight.current
@@ -170,7 +184,7 @@ fun WaveIcon(
         if (mono != null) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = modifier
+                modifier = pulsedModifier
                     .size(size)
                     .clip(shape)
                     .background(container)
@@ -191,7 +205,7 @@ fun WaveIcon(
             val gray = remember { ColorMatrix().apply { setToSaturation(0.08f) } }
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = modifier
+                modifier = pulsedModifier
                     .size(size)
                     .clip(shape)
                     .background(container)
@@ -223,7 +237,7 @@ fun WaveIcon(
             contentDescription = app.displayName,
             contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
             colorFilter = filter,
-            modifier = modifier
+            modifier = pulsedModifier
                 .size(size)
                 .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
         )

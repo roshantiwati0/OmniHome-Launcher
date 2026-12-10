@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.data.model.LayoutSeeder
@@ -69,6 +70,8 @@ class WidgyEditorState(initial: WidgyWidgetConfig) {
     var snap by mutableStateOf(true)
     var zoom by mutableFloatStateOf(1f)
     var showGrid by mutableStateOf(false)
+    /** The size of the widget on the canvas in pixels, so a position can be typed exactly. */
+    var canvasSizePx by mutableStateOf(IntSize.Zero)
     var panMode by mutableStateOf(false)
     var copiedStyle by mutableStateOf<WidgyLayer?>(null)
 

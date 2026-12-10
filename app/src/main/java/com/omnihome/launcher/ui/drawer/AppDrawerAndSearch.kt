@@ -90,6 +90,8 @@ import com.omnihome.launcher.ui.look.AppIconColorClassifier
 import com.omnihome.launcher.ui.look.IconColorGroup
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
+import com.omnihome.launcher.ui.components.executeLauncherPageHit
+import com.omnihome.launcher.ui.components.matchLauncherPages
 import com.omnihome.launcher.ui.components.FolderIconImage
 import com.omnihome.launcher.ui.components.IconLabel
 import com.omnihome.launcher.ui.components.MultiAppPickerDialog
@@ -624,15 +626,35 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close)
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 Box(
                     Modifier
-                        .size(width = 38.dp, height = 4.dp)
+                        .align(Alignment.Center)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close)
+                        .padding(horizontal = 24.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 38.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(ink.copy(alpha = 0.4f))
+                    )
+                }
+                Icon(
+                    Icons.Rounded.Settings,
+                    contentDescription = "OmniHome Settings",
+                    tint = ink.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(ink.copy(alpha = 0.4f))
+                        .clickable {
+                            vm.setDrawerOpen(false)
+                            vm.setSettingsOpen(true)
+                        }
+                        .padding(7.dp)
                 )
             }
             if (nova.drawerSearch == NovaDrawerSearch.TOP) searchRow()
@@ -1120,6 +1142,7 @@ fun SearchOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
     val settingHits = remember(q) {
         if (q.length < 2) emptyList() else settingsShortcuts.filter { s -> s.words.split(' ').any { it.startsWith(q.lowercase()) } || s.title.contains(q, true) }
     }
+    val launcherHits = remember(q) { matchLauncherPages(q) }
 
     LaunchedEffect(Unit) {
         delay(120)
@@ -1148,7 +1171,15 @@ fun SearchOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                 focusRequester = focus,
                 onSubmit = {
                     val first = matches.firstOrNull()
-                    if (first != null) vm.launchApp(first) else if (q.isNotEmpty()) vm.webSearch(q)
+                    val firstPage = launcherHits.firstOrNull()
+                    when {
+                        first != null -> vm.launchApp(first)
+                        firstPage != null -> {
+                            close()
+                            executeLauncherPageHit(firstPage.kind, vm)
+                        }
+                        q.isNotEmpty() -> vm.webSearch(q)
+                    }
                 }
             )
             Text(
@@ -1184,6 +1215,15 @@ fun SearchOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                         ) {
                             Text(q, color = Color(0xB3FFFFFF), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("= $result", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (launcherHits.isNotEmpty()) {
+                    item(key = "launcher_pages_title") { SectionTitle("OmniHome") }
+                    items(launcherHits, key = { "omni_${it.kind}" }) { hit ->
+                        ResultRow(hit.icon, hit.title, hit.subtitle) {
+                            close()
+                            executeLauncherPageHit(hit.kind, vm)
                         }
                     }
                 }

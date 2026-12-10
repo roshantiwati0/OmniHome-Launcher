@@ -1,6 +1,7 @@
 package com.omnihome.launcher.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -87,11 +88,21 @@ fun AppIconImage(
     val isLight = LocalOmniIsLight.current
     val bmp = app?.icon
     val mono = app?.monochromeIcon
+    val pulseScale by animateFloatAsState(
+        targetValue = if (app != null && LocalOmniPulsingAppKey.current == app.key) 1.18f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
+        label = "icon_return_pulse"
+    )
+    val pulsedModifier = if (pulseScale != 1f) {
+        modifier.graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
+    } else {
+        modifier
+    }
 
     if (bmp == null) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = modifier
+            modifier = pulsedModifier
                 .size(size)
                 .clip(shape)
                 .background(Color(0x40FFFFFF))
@@ -112,7 +123,7 @@ fun AppIconImage(
                 bitmap = bmp,
                 contentDescription = app.displayName,
                 contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
-                modifier = modifier
+                modifier = pulsedModifier
                     .size(size)
                     .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
             )
@@ -123,7 +134,7 @@ fun AppIconImage(
                 val fgCol = if (isLight) tokens.accent else tokens.accent
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = modifier
+                    modifier = pulsedModifier
                         .size(size)
                         .clip(shape)
                         .background(bgCol)
@@ -144,7 +155,7 @@ fun AppIconImage(
                     contentDescription = app.displayName,
                     colorFilter = ColorFilter.colorMatrix(grayMatrix),
                     contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
-                    modifier = modifier
+                    modifier = pulsedModifier
                         .size(size)
                         .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
                         .border(0.8.dp, tokens.accent.copy(alpha = 0.35f), shape)
@@ -155,7 +166,7 @@ fun AppIconImage(
             if (mono != null) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = modifier
+                    modifier = pulsedModifier
                         .size(size)
                         .clip(shape)
                         .background(
@@ -173,7 +184,7 @@ fun AppIconImage(
                     )
                 }
             } else {
-                Box(modifier = modifier.size(size).clip(shape)) {
+                Box(modifier = pulsedModifier.size(size).clip(shape)) {
                     Image(
                         bitmap = bmp,
                         contentDescription = app.displayName,
@@ -190,7 +201,7 @@ fun AppIconImage(
             )
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = modifier
+                modifier = pulsedModifier
                     .size(size)
                     .clip(shape)
                     .background(

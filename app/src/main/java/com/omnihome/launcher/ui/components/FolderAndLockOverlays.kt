@@ -104,7 +104,7 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
         else -> palette.background.copy(alpha = nova.folderBgAlpha.coerceIn(0.2f, 1f))
     }
     val immersive = novaMode && nova.folderWindow == NovaFolderWindow.IMMERSIVE
-    val lightCard = novaMode && cardColor.luminance() > 0.55f
+    val lightCard = cardColor.luminance() > 0.55f
     val labelColor = if (lightCard) Color(0xFF111827) else Color.White
     val titleColor = if (immersive && lightCard) Color(0xFF111827) else Color.White
     val cardShape = RoundedCornerShape(if (iosStyle) 38.dp else 28.dp)

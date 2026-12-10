@@ -43,7 +43,7 @@ val AllPermissionItems = listOf(
     PermissionItem("contacts", "Contacts", "Find people in search"),
     PermissionItem("steps", "Physical activity", "Step counter widget"),
     PermissionItem("bluetooth", "Nearby devices", "Battery of connected earbuds"),
-    PermissionItem("accessibility", "Accessibility", "Double tap to lock, screenshot and recent apps gestures"),
+    PermissionItem("accessibility", "Accessibility", "Double tap to lock, 2-app split screen, screenshot and recent apps"),
     PermissionItem("write_settings", "Change system settings", "Brightness slider in Control Center"),
     PermissionItem("overlay", "Show over other apps", "Floating button over other apps"),
     PermissionItem("usage_stats", "App usage access", "Shows screen time hints on list items"),
