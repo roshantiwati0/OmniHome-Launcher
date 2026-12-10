@@ -3,6 +3,7 @@ package com.omnihome.launcher.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,13 +38,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shop
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Widgets
+import com.omnihome.launcher.data.repository.SmartMathEvaluator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -67,6 +74,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
@@ -76,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,6 +95,7 @@ import com.omnihome.launcher.data.model.ContactSearchResult
 import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.data.model.NotificationPreview
+import com.omnihome.launcher.data.model.ShortcutEntry
 import com.omnihome.launcher.data.model.WaveButtonTap
 import com.omnihome.launcher.data.model.WavePopup
 import com.omnihome.launcher.data.model.WaveSwipeAction
@@ -103,8 +113,10 @@ import com.omnihome.launcher.ui.home.wave.WaveLook
 import com.omnihome.launcher.ui.home.wave.WaveMediaStrip
 import com.omnihome.launcher.ui.home.wave.WavePopupEditor
 import com.omnihome.launcher.ui.home.wave.WaveQuickMenu
+import com.omnihome.launcher.ui.home.wave.WaveWidgetMenu
 import com.omnihome.launcher.ui.home.wave.WaveWidgetStack
 import com.omnihome.launcher.ui.home.wave.rememberWaveLook
+import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,9 +131,16 @@ private enum class WavePage { HOME, ALL, EDIT }
 
 private class WavePopupRequest(val appKey: String, val anchor: Rect)
 
-/** One short line for a name in the list: the newest notification, or a summary of several. */
-private fun notificationLine(notes: List<NotificationPreview>, summaries: Boolean): String {
+/** One short line for a name in the list: the newest notification, a summary, or a privacy placeholder. */
+private fun notificationLine(
+    notes: List<NotificationPreview>,
+    summaries: Boolean,
+    hidePreviews: Boolean
+): String {
     val first = notes.firstOrNull() ?: return ""
+    if (hidePreviews) {
+        return if (notes.size == 1) "Notification hidden" else "${notes.size} notifications hidden"
+    }
     if (notes.size > 1 && summaries) {
         val names = notes.map { it.title.trim() }.filter { it.isNotBlank() }.distinct().take(3)
         return "${notes.size} new" + if (names.isEmpty()) "" else ": " + names.joinToString(", ")
@@ -175,10 +194,12 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
     var query by remember { mutableStateOf("") }
     var wantKeyboard by remember { mutableStateOf(false) }
     var activeLetter by remember { mutableStateOf<Char?>(null) }
+    var heldLetter by remember { mutableStateOf<Char?>(null) }
     var touchY by remember { mutableFloatStateOf(0f) }
     var popup by remember { mutableStateOf<WavePopupRequest?>(null) }
     var editingPopupKey by remember { mutableStateOf<String?>(null) }
     var buttonMenu by remember { mutableStateOf<Rect?>(null) }
+    var widgetMenu by remember { mutableStateOf<Pair<String, Rect>?>(null) }
     var addingFavourite by remember { mutableStateOf(false) }
 
     val q = query.trim()
@@ -188,6 +209,33 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
             .sortedBy { !it.displayName.startsWith(q, ignoreCase = true) }
     }
     val contactsAllowed = remember(resumeTick, page) { vm.hasContactsPermission() }
+    val newSinceMs = remember(resumeTick) { System.currentTimeMillis() - 3L * 24L * 60L * 60L * 1000L }
+    val byPkgName = remember(apps) { apps.associateBy { it.packageName } }
+    val shortcutHits by produceState(initialValue = emptyList<ShortcutEntry>(), q, shown, page) {
+        if (page != WavePage.ALL || q.length < 2 || !vm.canReadShortcuts()) {
+            value = emptyList()
+        } else {
+            delay(80)
+            val found = ArrayList<ShortcutEntry>()
+            val seen = HashSet<String>()
+            val candidates = (shown.take(8) + favourites + visible.sortedByDescending { it.usageScore }.take(16))
+                .distinctBy { it.packageName }
+                .take(24)
+            for (app in candidates) {
+                val list = vm.loadShortcuts(app)
+                for (sc in list) {
+                    val matches = sc.label.contains(q, ignoreCase = true) ||
+                        app.displayName.contains(q, ignoreCase = true)
+                    if (matches && seen.add("${sc.packageName}:${sc.id}")) {
+                        found.add(sc)
+                        if (found.size >= 5) break
+                    }
+                }
+                if (found.size >= 5) break
+            }
+            value = found
+        }
+    }
 
     fun goHome() {
         page = WavePage.HOME
@@ -212,6 +260,27 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
             WaveSwipeAction.LINKED_APP -> {
                 // the second app is the one set under Edit; without one the pop-up opens
                 if (!app.swipeUpKey.isNullOrBlank()) vm.handleIconSwipeUp(app) else openPopup(app, rect)
+            }
+            WaveSwipeAction.SHORTCUT -> {
+                val p = cfg.popupOf(app.key)
+                if (!p?.shortcutPkg.isNullOrBlank() && !p?.shortcutId.isNullOrBlank()) {
+                    vm.startShortcut(
+                        ShortcutEntry(
+                            packageName = p!!.shortcutPkg!!,
+                            id = p.shortcutId!!,
+                            label = p.shortcutLabel.orEmpty(),
+                            icon = null
+                        )
+                    )
+                    if (page == WavePage.ALL) {
+                        scope.launch {
+                            delay(450)
+                            goHome()
+                        }
+                    }
+                } else {
+                    openPopup(app, rect)
+                }
             }
             WaveSwipeAction.NOTIFICATIONS -> {
                 val mine = byPackage[app.packageName].orEmpty()
@@ -244,6 +313,9 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
         vm.homeEvents.collect {
             popup = null
             buttonMenu = null
+            widgetMenu = null
+            editingPopupKey = null
+            addingFavourite = false
             goHome()
         }
     }
@@ -265,6 +337,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
     // Back closes one thing at a time; the handler declared last wins
     BackHandler(enabled = page != WavePage.HOME) { goHome() }
     BackHandler(enabled = buttonMenu != null) { buttonMenu = null }
+    BackHandler(enabled = widgetMenu != null) { widgetMenu = null }
     BackHandler(enabled = popup != null) { popup = null }
 
     val startPad = if (cfg.alphabetOnLeft) 58.dp else 30.dp
@@ -276,12 +349,12 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
             .homeGestures(vm, settings.gestures, onLongPress = { vm.setHomeMenuOpen(true) })
             .pointerInput(settings.gestures) {
                 detectSwipesOverChildren(
-                    // a favourites list that is longer than the screen scrolls instead
-                    enabled = { page == WavePage.HOME && popup == null && buttonMenu == null && favScroll.maxValue == 0 },
-                    onSwipeUp = { vm.executeGesture(settings.gestures.swipeUp) },
+                    // a favourites list or unstacked widgets longer than the screen scroll instead
+                    enabled = { page == WavePage.HOME && popup == null && buttonMenu == null && widgetMenu == null && favScroll.maxValue == 0 },
+                    onSwipeUp = { vm.executeGesture(settings.gestures.swipeUp, "swipeUp") },
                     onSwipeDown = { x, y ->
-                        if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner)
-                        else vm.executeGesture(settings.gestures.swipeDown)
+                        if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner, "swipeDownRightCorner")
+                        else vm.executeGesture(settings.gestures.swipeDown, "swipeDown")
                     }
                 )
             }
@@ -295,45 +368,93 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
         ) {
             when (page) {
                 WavePage.HOME -> {
-                    Spacer(Modifier.height(34.dp))
-                    WaveHeader(telemetry, settings, look, vm)
-                    if (cfg.showMedia && media.hasSession) {
-                        WaveMediaStrip(media, look, vm, Modifier.padding(top = 10.dp))
-                    }
-                    if (topWidgetIds.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        WaveWidgetStack(topWidgetIds, settings, vm, Modifier.fillMaxWidth())
-                    }
-                    Column(
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(favScroll, enabled = favScroll.maxValue > 0)
-                            .padding(top = 22.dp, bottom = 26.dp)
-                    ) {
-                        if (favourites.isEmpty()) {
-                            Text(
-                                "Slide on the letters at the edge to see all apps. Hold an app and choose Add to favourites.",
-                                color = Color(0xD9FFFFFF), fontSize = look.sp(14f), lineHeight = look.sp(19f), style = look.shadow,
-                                textAlign = if (look.right) TextAlign.End else TextAlign.Start,
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val pageHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(favScroll)
+                        ) {
+                            Layout(
+                                content = {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Spacer(Modifier.height(34.dp))
+                                        WaveHeader(telemetry, settings, look, vm)
+                                        if (cfg.showMedia && media.hasSession) {
+                                            WaveMediaStrip(
+                                                media = media,
+                                                look = look,
+                                                vm = vm,
+                                                modifier = Modifier.padding(top = 10.dp),
+                                                telemetry = telemetry,
+                                                showEarbudsBattery = !cfg.showBattery
+                                            )
+                                        }
+                                        if (topWidgetIds.isNotEmpty()) {
+                                            Spacer(Modifier.height(14.dp))
+                                            WaveWidgetStack(
+                                                widgetIds = topWidgetIds,
+                                                settings = settings,
+                                                vm = vm,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                onWidgetMenu = { widget, rect ->
+                                                    focusManager.clearFocus()
+                                                    widgetMenu = widget.id to rect
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        verticalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 22.dp, bottom = 26.dp)
+                                    ) {
+                                        if (favourites.isEmpty()) {
+                                            Text(
+                                                "Slide on the letters at the edge to see all apps. Hold an app and choose Add to favourites.",
+                                                color = Color(0xD9FFFFFF), fontSize = look.sp(14f), lineHeight = look.sp(19f), style = look.shadow,
+                                                textAlign = if (look.right) TextAlign.End else TextAlign.Start,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        favourites.forEach { app ->
+                                            key(app.key) {
+                                                WaveRow(
+                                                    app = app,
+                                                    notes = byPackage[app.packageName].orEmpty(),
+                                                    popupInfo = cfg.popupOf(app.key),
+                                                    settings = settings,
+                                                    look = look,
+                                                    large = true,
+                                                    onClick = { launchFromList(app) },
+                                                    onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
+                                                    onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
+                                                    onOpenPopup = { rect -> openPopup(app, rect) },
+                                                    screenTimeMs = telemetry.appScreenTimeMs[app.packageName] ?: 0L,
+                                                    isNew = app.firstInstallTime > newSinceMs
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        favourites.forEach { app ->
-                            key(app.key) {
-                                WaveRow(
-                                    app = app,
-                                    notes = byPackage[app.packageName].orEmpty(),
-                                    popupInfo = cfg.popupOf(app.key),
-                                    settings = settings,
-                                    look = look,
-                                    large = true,
-                                    onClick = { launchFromList(app) },
-                                    onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
-                                    onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
-                                    onOpenPopup = { rect -> openPopup(app, rect) }
-                                )
+                            ) { measurables, constraints ->
+                                val w = constraints.maxWidth
+                                val childConstraints = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+                                val topPlaceable = measurables[0].measure(childConstraints)
+                                val favPlaceable = measurables[1].measure(childConstraints)
+                                val contentTotal = topPlaceable.height + favPlaceable.height
+                                val totalH = maxOf(pageHeightPx, contentTotal)
+                                layout(w, totalH) {
+                                    topPlaceable.placeRelative(0, 0)
+                                    val favY = if (contentTotal < pageHeightPx) {
+                                        topPlaceable.height + (pageHeightPx - topPlaceable.height - favPlaceable.height) / 2
+                                    } else {
+                                        topPlaceable.height
+                                    }
+                                    favPlaceable.placeRelative(0, favY)
+                                }
                             }
                         }
                     }
@@ -384,8 +505,16 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                     keyboardActions = KeyboardActions(onSearch = {
                                         val first = shown.firstOrNull()
+                                        val firstShortcut = shortcutHits.firstOrNull()
                                         if (q.isNotEmpty()) {
-                                            if (first != null) launchFromList(first) else vm.webSearch(q)
+                                            when {
+                                                first != null -> launchFromList(first)
+                                                firstShortcut != null -> {
+                                                    vm.startShortcut(firstShortcut)
+                                                    goHome()
+                                                }
+                                                else -> vm.webSearch(q)
+                                            }
                                         }
                                     }),
                                     modifier = Modifier
@@ -422,10 +551,34 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                 onClick = { launchFromList(app) },
                                 onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
                                 onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
-                                onOpenPopup = { rect -> openPopup(app, rect) }
+                                onOpenPopup = { rect -> openPopup(app, rect) },
+                                screenTimeMs = telemetry.appScreenTimeMs[app.packageName] ?: 0L,
+                                isNew = app.firstInstallTime > newSinceMs
                             )
                         }
                         if (q.isNotEmpty()) {
+                            val mathRes = SmartMathEvaluator.evaluate(q)
+                            if (mathRes != null) {
+                                item(key = "#calc") {
+                                    WaveActionRow(Icons.Rounded.Calculate, "${mathRes.expression} = ${mathRes.result}", "Calculator", look) {}
+                                }
+                            }
+                            if (shortcutHits.isNotEmpty()) {
+                                items(shortcutHits, key = { "#sc_${it.packageName}_${it.id}" }) { sc ->
+                                    val appName = byPkgName[sc.packageName]?.displayName ?: sc.packageName
+                                    WaveShortcutRow(sc, appName, look) {
+                                        vm.startShortcut(sc)
+                                        goHome()
+                                    }
+                                }
+                            }
+                            if (cfg.showSearchHiddenPrompt && q.length >= 2 && apps.any { it.isHidden && it.displayName.contains(q, ignoreCase = true) }) {
+                                item(key = "#hidden_unlock") {
+                                    WaveActionRow(Icons.Rounded.Lock, "Hidden app matches \"$q\"", "Tap to unlock vault", look) {
+                                        vm.requestHiddenVault()
+                                    }
+                                }
+                            }
                             if (cfg.searchContacts) {
                                 if (!contactsAllowed) {
                                     item(key = "#contacts_permission") {
@@ -475,6 +628,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                 font = look.font,
                 onLetter = { letter, y ->
                     touchY = y
+                    heldLetter = letter
                     if (letter != activeLetter) {
                         activeLetter = letter
                         if (cfg.letterHaptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -485,7 +639,14 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                         firstIndex[letter]?.let { index -> scope.launch { listState.scrollToItem(index) } }
                     }
                 },
-                onRelease = { activeLetter = null },
+                onRelease = {
+                    val released = heldLetter
+                    heldLetter = null
+                    activeLetter = null
+                    if (cfg.directAlphabetLaunch && released != null) {
+                        visible.firstOrNull { letterOf(it) == released }?.let { launchFromList(it) }
+                    }
+                },
                 modifier = Modifier
                     .align(if (cfg.alphabetOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
                     .statusBarsPadding()
@@ -530,6 +691,17 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                 onSearch = { openAll(true) },
                 onAllApps = { openAll(false) },
                 onEditFavourites = { page = WavePage.EDIT }
+            )
+        }
+
+        val wm = widgetMenu
+        if (wm != null) {
+            WaveWidgetMenu(
+                widgetId = wm.first,
+                anchor = wm.second,
+                settings = settings,
+                vm = vm,
+                onDismiss = { widgetMenu = null }
             )
         }
 
@@ -578,12 +750,64 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
     }
 }
 
+/** A shortcut match inside Wave search results. */
+@Composable
+private fun WaveShortcutRow(shortcut: ShortcutEntry, appName: String, look: WaveLook, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = when {
+            look.center -> Arrangement.Center
+            look.right -> Arrangement.End
+            else -> Arrangement.Start
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(vertical = 9.dp)
+    ) {
+        val scIcon = shortcut.icon
+        if (!look.right) {
+            if (scIcon != null) {
+                Image(scIcon, null, modifier = Modifier.size(28.dp).clip(CircleShape))
+            } else {
+                Icon(Icons.Rounded.Bolt, null, tint = look.accent, modifier = Modifier.size(26.dp))
+            }
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(
+            horizontalAlignment = if (look.right) Alignment.End else Alignment.Start,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                shortcut.label, color = Color.White, fontSize = look.sp(16f), fontWeight = FontWeight.Medium,
+                style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "Shortcut • $appName", color = Color(0xD9FFFFFF), fontSize = look.sp(13f),
+                style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (look.right) {
+            Spacer(Modifier.width(16.dp))
+            if (scIcon != null) {
+                Image(scIcon, null, modifier = Modifier.size(28.dp).clip(CircleShape))
+            } else {
+                Icon(Icons.Rounded.Bolt, null, tint = look.accent, modifier = Modifier.size(26.dp))
+            }
+        }
+    }
+}
+
 /** A row in the search results that is not an app: a person, the web, the app store. */
 @Composable
 private fun WaveActionRow(icon: ImageVector, title: String, subtitle: String?, look: WaveLook, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (look.right) Arrangement.End else Arrangement.Start,
+        horizontalArrangement = when {
+            look.center -> Arrangement.Center
+            look.right -> Arrangement.End
+            else -> Arrangement.Start
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
@@ -631,16 +855,25 @@ private fun WaveRow(
     onClick: () -> Unit,
     onLongPress: (Rect) -> Unit,
     onSwipe: (right: Boolean, rect: Rect) -> Unit,
-    onOpenPopup: (Rect) -> Unit
+    onOpenPopup: (Rect) -> Unit,
+    screenTimeMs: Long = 0L,
+    isNew: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
+    val tokens = LocalOmniTokens.current
     val bounds = remember { BoundsHolder() }
     val cfg = settings.wave
     val latestSwipe by rememberUpdatedState(onSwipe)
     var dragX by remember { mutableFloatStateOf(0f) }
     val shownX by animateFloatAsState(dragX, label = "rowSlide")
     val iconSize = (if (large) 42f else 38f) * settings.iconSizePercent.coerceIn(70, 140) / 100f
-    val align = if (look.right) Alignment.End else Alignment.Start
+    val align = when {
+        look.center -> Alignment.CenterHorizontally
+        look.right -> Alignment.End
+        else -> Alignment.Start
+    }
+    val showShortcutMark = popupInfo != null && !popupInfo.shortcutId.isNullOrBlank() &&
+        (cfg.swipeRight == WaveSwipeAction.SHORTCUT || cfg.swipeLeft == WaveSwipeAction.SHORTCUT)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -689,12 +922,24 @@ private fun WaveRow(
             .padding(vertical = if (large) look.rowGap else (look.rowGap.value * 0.78f).dp)
     ) {
         if (settings.waveShowIcons && !look.right) {
-            WaveIcon(app, iconSize.dp, iconShapeToCompose(settings.iconShape), look.iconFilter)
+            Box {
+                WaveIcon(app, iconSize.dp, iconShapeToCompose(settings.iconShape), look.iconFilter, iconLook = look.iconLook)
+                if (isNew) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accentSecondary)
+                            .border(1.dp, Color(0xCC0B0D14), CircleShape)
+                    )
+                }
+            }
             Spacer(Modifier.width(16.dp))
         }
         Column(horizontalAlignment = align, modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (look.right) RowMarks(app, notes, popupInfo, look, before = true)
+                if (look.right) RowMarks(app, notes, popupInfo, look, before = true, isNew = !settings.waveShowIcons && isNew, showShortcutMark = showShortcutMark)
                 Text(
                     app.displayName,
                     color = Color.White,
@@ -705,10 +950,16 @@ private fun WaveRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (!look.right) RowMarks(app, notes, popupInfo, look, before = false)
+                if (cfg.showScreenTime && screenTimeMs >= 60_000L) {
+                    val mins = (screenTimeMs / 60_000L).toInt()
+                    val label = if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                    Spacer(Modifier.width(6.dp))
+                    Text(label, color = Color(0x99FFFFFF), fontSize = look.sp(11f), style = look.shadow)
+                }
+                if (!look.right) RowMarks(app, notes, popupInfo, look, before = false, isNew = !settings.waveShowIcons && isNew, showShortcutMark = showShortcutMark)
             }
             if (notes.isNotEmpty() && !settings.minimalDotsInWaveMode) {
-                val line = notificationLine(notes, cfg.notificationSummaries)
+                val line = notificationLine(notes, cfg.notificationSummaries, settings.hideNotificationPreviews)
                 if (line.isNotBlank()) {
                     Text(
                         line,
@@ -728,15 +979,43 @@ private fun WaveRow(
         }
         if (settings.waveShowIcons && look.right) {
             Spacer(Modifier.width(16.dp))
-            WaveIcon(app, iconSize.dp, iconShapeToCompose(settings.iconShape), look.iconFilter)
+            Box {
+                WaveIcon(app, iconSize.dp, iconShapeToCompose(settings.iconShape), look.iconFilter, iconLook = look.iconLook)
+                if (isNew) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accentSecondary)
+                            .border(1.dp, Color(0xCC0B0D14), CircleShape)
+                    )
+                }
+            }
         }
     }
 }
 
-/** Small marks beside a name: unread dot with a count, and what its pop-up holds. */
+/** Small marks beside a name: new-app dot, unread dot with a count, and what its pop-up holds. */
 @Composable
-private fun RowMarks(app: AppEntry, notes: List<NotificationPreview>, popupInfo: WavePopup?, look: WaveLook, before: Boolean) {
+private fun RowMarks(
+    app: AppEntry,
+    notes: List<NotificationPreview>,
+    popupInfo: WavePopup?,
+    look: WaveLook,
+    before: Boolean,
+    isNew: Boolean = false,
+    showShortcutMark: Boolean = false
+) {
     val pad = if (before) Modifier.padding(end = 8.dp) else Modifier.padding(start = 8.dp)
+    if (isNew) {
+        Box(
+            pad
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(LocalOmniTokens.current.accentSecondary)
+        )
+    }
     val count = maxOf(notes.size, if (notes.isEmpty()) 0 else app.badgeCount)
     if (count > 0) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = pad) {
@@ -759,5 +1038,8 @@ private fun RowMarks(app: AppEntry, notes: List<NotificationPreview>, popupInfo:
     }
     if (popupInfo != null && popupInfo.widgetId != null) {
         Icon(Icons.Rounded.Widgets, "Has a widget", tint = Color(0xB3FFFFFF), modifier = pad.size(15.dp))
+    }
+    if (showShortcutMark) {
+        Icon(Icons.Rounded.Bolt, "Has a swipe shortcut", tint = Color(0xB3FFFFFF), modifier = pad.size(14.dp))
     }
 }

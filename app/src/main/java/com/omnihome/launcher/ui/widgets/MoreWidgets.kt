@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.SystemTelemetry
 import com.omnihome.launcher.data.model.WidgetInstance
+import com.omnihome.launcher.data.model.WidgyTextAlign
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -204,31 +205,86 @@ internal fun MoonPhaseWidget(t: SystemTelemetry) {
     val context = LocalContext.current
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
+    val align = LocalWidgetTextAlign.current
+    val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
     val moon = remember(t.hours, t.dayOfMonth) { computeMoon() }
-    val southern = remember(t.weatherLoaded) { (WidgetLiveData.location(context)?.first ?: 0.0) < 0.0 }
+    val loc = remember(t.weatherLoaded) { moonLocation(context) }
+    val southern = loc.first < 0.0
+    val moonTimes = remember(today, loc) { computeMoonTimes(today, loc.first, loc.second) }
+    val riseText = moonTimes.moonrise?.let { millisToClock(context, it) } ?: "--"
+    val setText = moonTimes.moonset?.let { millisToClock(context, it) } ?: "--"
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val boxW = maxWidth
         val boxH = maxHeight
         if (boxW > 210.dp) {
-            val disc = minOf(boxH, boxW * 0.4f).coerceIn(44.dp, 130.dp)
+            val disc = minOf(boxH, boxW * 0.36f).coerceIn(40.dp, 124.dp)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 MoonDisc(moon.phase, southern, Modifier.size(disc))
                 Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(moon.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${moon.illuminationPercent}% lit  •  day ${moon.ageDays.toInt() + 1}", fontSize = 12.sp, maxLines = 1)
-                    if (boxH > 80.dp) {
-                        Text("Full moon ${daysText(moon.daysToFull)}", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
-                        Text("New moon ${daysText(moon.daysToNew)}", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                Column(horizontalAlignment = widgetHorizontalAlignment(align), modifier = Modifier.weight(1f)) {
+                    Text(
+                        moon.name,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "${moon.illuminationPercent}% lit  •  day ${moon.ageDays.toInt() + 1}",
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "Rise $riseText  •  Set $setText",
+                        fontSize = 11.sp,
+                        color = fg.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                    )
+                    if (boxH > 96.dp) {
+                        Text(
+                            "Full ${daysText(moon.daysToFull)}  •  New ${daysText(moon.daysToNew)}",
+                            fontSize = 10.sp,
+                            color = fg.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
         } else {
-            val disc = minOf(boxH - 40.dp, boxW * 0.7f).coerceIn(36.dp, 120.dp)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                MoonDisc(moon.phase, southern, Modifier.size(disc))
-                Text(moon.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
-                Text("${moon.illuminationPercent}% lit", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+            val disc = minOf(boxH - 52.dp, boxW * 0.65f).coerceIn(32.dp, 110.dp)
+            Column(horizontalAlignment = widgetHorizontalAlignment(align), modifier = Modifier.fillMaxWidth()) {
+                MoonDisc(moon.phase, southern, Modifier.size(disc).align(Alignment.CenterHorizontally))
+                Text(
+                    moon.name,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+                Text(
+                    "${moon.illuminationPercent}% lit",
+                    fontSize = 11.sp,
+                    color = fg.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Rise $riseText • Set $setText",
+                    fontSize = 10.sp,
+                    color = fg.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -492,10 +548,14 @@ internal fun CustomTextWidget(widget: WidgetInstance, openEditor: () -> Unit) {
         WidgetHint(Icons.Rounded.TextFields, "Your text", "Tap to write", openEditor)
         return
     }
-    val align = when (widget.opt("align", "center")) {
-        "left" -> TextAlign.Start
-        "right" -> TextAlign.End
-        else -> TextAlign.Center
+    val align = if ("align" in widget.options) {
+        when (widget.opt("align", "center")) {
+            "left" -> TextAlign.Start
+            "right" -> TextAlign.End
+            else -> TextAlign.Center
+        }
+    } else {
+        widgetTextAlign(LocalWidgetTextAlign.current)
     }
     val size = widget.optInt("size", 20).coerceIn(10, 60)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {

@@ -1,10 +1,12 @@
 package com.omnihome.launcher.ui.settings
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +46,8 @@ val AllPermissionItems = listOf(
     PermissionItem("accessibility", "Accessibility", "Double tap to lock, screenshot and recent apps gestures"),
     PermissionItem("write_settings", "Change system settings", "Brightness slider in Control Center"),
     PermissionItem("overlay", "Show over other apps", "Floating button over other apps"),
+    PermissionItem("usage_stats", "App usage access", "Shows screen time hints on list items"),
+    PermissionItem("notifications", "Post notifications", "Task reminders from your to-do lists"),
     PermissionItem("install_updates", "Install updates", "Lets OmniHome update itself")
 )
 
@@ -64,6 +68,11 @@ fun isPermissionGranted(context: Context, kind: String): Boolean = runCatching {
                 .contains(context.packageName)
         "write_settings" -> Settings.System.canWrite(context)
         "overlay" -> Settings.canDrawOverlays(context)
+        "usage_stats" -> {
+            val mgr = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            mgr.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) ==
+                AppOpsManager.MODE_ALLOWED
+        }
         "install_updates" -> context.packageManager.canRequestPackageInstalls()
         "default_home" -> context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) == true
         else -> false

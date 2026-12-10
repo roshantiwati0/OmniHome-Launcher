@@ -96,6 +96,7 @@ private fun MultiActions(state: WidgyEditorState) {
         }
         StudioPill("Ungroup", enabled = chosen.any { it.groupId != null }) { state.editLayers(picked) { it.copy(groupId = null) } }
         StudioPill("Duplicate", enabled = some) { state.duplicate(picked) }
+        StudioPill("Paste style", enabled = some && state.copiedStyle != null) { state.pasteLayerStyle(picked) }
         StudioPill("Hide", enabled = some) { state.editLayers(picked) { it.copy(visible = false) } }
         StudioPill("Show", enabled = some) { state.editLayers(picked) { it.copy(visible = true) } }
         StudioPill("Lock", enabled = some) { state.editLayers(picked) { it.copy(locked = true) } }
@@ -177,6 +178,10 @@ private fun LayerRow(state: WidgyEditorState, layer: WidgyLayer, index: Int, las
         if (isSelected && !state.multiMode) {
             StudioPillRow {
                 StudioPill("Edit", filled = true, onClick = onEdit)
+                StudioPill("Copy style") { state.copyLayerStyle(layer) }
+                if (state.copiedStyle != null) {
+                    StudioPill("Paste style") { state.pasteLayerStyle(setOf(id)) }
+                }
                 StudioPill("Forward", enabled = index < lastIndex) { state.reorder(id, index + 1) }
                 StudioPill("Back", enabled = index > 0) { state.reorder(id, index - 1) }
                 StudioPill("To front", enabled = index < lastIndex) { state.reorder(id, lastIndex) }

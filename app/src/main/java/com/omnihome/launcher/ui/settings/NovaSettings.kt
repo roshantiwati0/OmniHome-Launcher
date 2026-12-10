@@ -196,7 +196,12 @@ private fun NovaDesktopPage(vm: MainViewModel, settings: LauncherSettings) {
         }
     }
     SectionCard("Search bar") {
-        SwitchRow("Search bar on top of the pages", nova.searchBar) { on -> vm.novaUpdate { it.copy(searchBar = on) } }
+        SwitchRow("Search bar on desktop", nova.searchBar) { on -> vm.novaUpdate { it.copy(searchBar = on) } }
+        if (nova.searchBar) {
+            SwitchRow("Place search bar at the bottom", nova.searchBarBottom) { on ->
+                vm.novaUpdate { it.copy(searchBarBottom = on) }
+            }
+        }
         ChoiceRow("Shape", NovaBarShape.entries, nova.searchBarShape, { it.title }) { v ->
             vm.novaUpdate { it.copy(searchBarShape = v) }
         }
@@ -245,6 +250,14 @@ private fun NovaDockPage(vm: MainViewModel, settings: LauncherSettings) {
     val layout = settings.nova
     SectionCard("Dock") {
         SwitchRow("Show the dock", nova.dockEnabled) { on -> vm.novaUpdate { it.copy(dockEnabled = on) } }
+        if (nova.dockEnabled) {
+            ChoiceRow("Dock style", NovaDockStyle.entries, nova.dockStyle, { it.title }) { st ->
+                vm.novaUpdate { it.copy(dockStyle = st) }
+            }
+            ChoiceRow("Bottom spacing", listOf(6, 12, 18, 24), nova.dockBottomGapDp, { "${it}dp" }) { g ->
+                vm.novaUpdate { it.copy(dockBottomGapDp = g) }
+            }
+        }
         ChoiceRow("Dock pages", listOf(1, 2, 3), nova.dockPages.coerceIn(1, 3), { "$it" }) { vm.novaSetDockPages(it) }
         ChoiceRow("Icons per page", (3..7).toList(), layout.dockColumns, { "$it" }) { vm.setDockColumns(HomeMode.GRID, it) }
         var size by remember(nova.dockIconPercent) { mutableFloatStateOf(nova.dockIconPercent.toFloat()) }
@@ -253,6 +266,12 @@ private fun NovaDockPage(vm: MainViewModel, settings: LauncherSettings) {
             onFinished = { vm.novaUpdate { it.copy(dockIconPercent = size.toInt()) } }
         ) { size = it }
         SwitchRow("Names in the dock", settings.showDockLabels) { on -> vm.updateSettings { it.copy(showDockLabels = on) } }
+        SwitchRow("Dock overlays desktop", nova.dockOverlay, "Lets desktop widgets slide behind the dock") { on ->
+            vm.novaUpdate { it.copy(dockOverlay = on) }
+        }
+        SwitchRow("Drawer button in dock", nova.dockDrawerButton) { on ->
+            vm.novaUpdate { it.copy(dockDrawerButton = on) }
+        }
     }
     SectionCard("Background") {
         SwitchRow("Dock background", settings.dockShowGlassBackground) { on ->
@@ -544,8 +563,11 @@ private fun NovaGestureRow(
     val binding = settings.novaBinding(id)
     var open by remember { mutableStateOf(false) }
     var pickingApp by remember { mutableStateOf(false) }
+    var pickingShortcutApp by remember { mutableStateOf(false) }
+    var shortcutApp by remember { mutableStateOf<AppEntry?>(null) }
     val label = when {
         binding.nova != NovaAction.NONE -> binding.nova.title
+        !binding.shortcutId.isNullOrBlank() -> "Shortcut: ${binding.shortcutLabel ?: "App shortcut"}"
         binding.action == GestureAction.OPEN_APP -> appMap[binding.appKey]?.displayName?.let { "Open $it" } ?: "Nothing"
         else -> binding.action.title
     }
@@ -579,7 +601,7 @@ private fun NovaGestureRow(
                         Text(
                             "Open an app…",
                             fontSize = 15.sp,
-                            fontWeight = if (binding.action == GestureAction.OPEN_APP) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (binding.action == GestureAction.OPEN_APP && binding.shortcutId == null) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
@@ -589,6 +611,23 @@ private fun NovaGestureRow(
                                 }
                                 .padding(horizontal = 8.dp, vertical = 12.dp)
                         )
+                    }
+                    if (vm.canReadShortcuts()) {
+                        item(key = "nova_open_shortcut") {
+                            Text(
+                                "Open a shortcut…",
+                                fontSize = 15.sp,
+                                fontWeight = if (binding.shortcutId != null) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        open = false
+                                        pickingShortcutApp = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                            )
+                        }
                     }
                     items(own, key = { "nova_${it.name}" }) { action ->
                         Text(
@@ -620,6 +659,58 @@ private fun NovaGestureRow(
                 save(NovaBinding(action = GestureAction.OPEN_APP, appKey = app.key))
                 pickingApp = false
             }
+        )
+    }
+    if (pickingShortcutApp) {
+        AppPickerDialog(
+            title = "Choose app for shortcut",
+            apps = appMap.values.filter { !it.isHidden }.sortedBy { it.displayName.lowercase() },
+            vm = vm,
+            onDismiss = { pickingShortcutApp = false },
+            onPick = { app ->
+                pickingShortcutApp = false
+                shortcutApp = app
+            }
+        )
+    }
+    val chosenShortcutApp = shortcutApp
+    if (chosenShortcutApp != null) {
+        val shortcuts by produceState<List<ShortcutEntry>?>(initialValue = null, chosenShortcutApp.packageName) {
+            value = vm.loadShortcuts(chosenShortcutApp)
+        }
+        AlertDialog(
+            onDismissRequest = { shortcutApp = null },
+            title = { Text("${chosenShortcutApp.displayName} shortcuts", fontSize = 18.sp) },
+            text = {
+                when (val list = shortcuts) {
+                    null -> Text("Loading shortcuts…", fontSize = 14.sp)
+                    emptyList<ShortcutEntry>() -> Text("This app has no pinned shortcuts.", fontSize = 14.sp)
+                    else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        items(list, key = { it.id }) { sc ->
+                            Text(
+                                sc.label,
+                                fontSize = 15.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        save(
+                                            NovaBinding(
+                                                action = GestureAction.OPEN_APP,
+                                                shortcutPkg = sc.packageName,
+                                                shortcutId = sc.id,
+                                                shortcutLabel = sc.label
+                                            )
+                                        )
+                                        shortcutApp = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { shortcutApp = null }) { Text("Cancel") } }
         )
     }
 }

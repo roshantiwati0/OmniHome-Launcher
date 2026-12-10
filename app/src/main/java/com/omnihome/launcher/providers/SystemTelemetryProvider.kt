@@ -3,6 +3,11 @@ package com.omnihome.launcher.providers
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
+import android.media.AudioDeviceInfo
+import android.os.Process
+import java.net.URLEncoder
 import android.app.NotificationManager
 import android.app.WallpaperManager
 import android.bluetooth.BluetoothAdapter
@@ -120,7 +125,9 @@ class SystemTelemetryProvider(private val context: Context) {
                     }
                     prefs.edit().putInt("steps_day", day).putInt("steps_base", base).putInt("steps_carry", carry).apply()
                     val steps = (carry + (total - base)).coerceAtLeast(0)
-                    _telemetry.update { it.copy(stepsToday = steps) }
+                    val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    prefs.edit().putInt("step_hist_$dateKey", steps).apply()
+                    _telemetry.update { it.copy(stepsToday = steps, stepHistory = readStepHistory()) }
                 }
 
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -149,11 +156,15 @@ class SystemTelemetryProvider(private val context: Context) {
                 val storage = if (tick % 60 == 0) readStorage() else (cur.storageUsedPercent to cur.storageSummary)
                 val nextEvent = if (tick % 60 == 0) readNextCalendarEvent() else cur.nextCalendarEvent
                 val conn = if (tick % 3 == 0) readConnectivity() else null
+                val earphones = if (tick % 3 == 0) readEarphonesConnected() else cur.earphonesConnected
+                val stepHist = if (tick % 30 == 0) readStepHistory() else cur.stepHistory
+                val screenTime = if (tick % 60 == 0) readAppScreenTimeMs() else cur.appScreenTimeMs
 
                 _telemetry.update { c ->
                     c.copy(
                         timeText = timeText,
                         amPm = amPm,
+                        seconds = cal.get(Calendar.SECOND),
                         minutes = cal.get(Calendar.MINUTE),
                         hours = cal.get(Calendar.HOUR_OF_DAY),
                         dateText = SimpleDateFormat("EEE, d MMM", locale).format(now),
@@ -177,7 +188,10 @@ class SystemTelemetryProvider(private val context: Context) {
                         bluetoothOn = conn?.bluetooth ?: c.bluetoothOn,
                         mobileDataOn = conn?.mobile ?: c.mobileDataOn,
                         airplaneOn = conn?.airplane ?: c.airplaneOn,
-                        networkLabel = conn?.label ?: c.networkLabel
+                        networkLabel = conn?.label ?: c.networkLabel,
+                        earphonesConnected = earphones,
+                        stepHistory = stepHist,
+                        appScreenTimeMs = screenTime
                     )
                 }
                 if (System.currentTimeMillis() - lastWeatherFetch > 30 * 60_000L) refreshWeatherAsync()
@@ -476,6 +490,131 @@ class SystemTelemetryProvider(private val context: Context) {
         }
         runCatching { nm.setInterruptionFilter(next) }
         _telemetry.update { it.copy(isDndEnabled = next != NotificationManager.INTERRUPTION_FILTER_ALL) }
+    }
+
+    private fun readEarphonesConnected(): Boolean = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
+            when (dev.type) {
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER -> true
+                else -> false
+            }
+        }
+    }.getOrDefault(false)
+
+    private fun readStepHistory(): List<Pair<String, Int>> {
+        val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
+        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val out = ArrayList<Pair<String, Int>>(7)
+        for (back in 6 downTo 0) {
+            val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -back) }
+            val dateKey = keyFmt.format(c.time)
+            val label = if (back == 0) "Today" else dayFmt.format(c.time)
+            val count = if (back == 0) {
+                maxOf(prefs.getInt("step_hist_$dateKey", 0), _telemetry.value.stepsToday)
+            } else {
+                prefs.getInt("step_hist_$dateKey", 0)
+            }
+            out.add(label to count)
+        }
+        return out
+    }
+
+    fun hasUsageStatsPermission(): Boolean = runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    private fun readAppScreenTimeMs(): Map<String, Long> {
+        if (!hasUsageStatsPermission()) return emptyMap()
+        return runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val start = cal.timeInMillis
+            val end = System.currentTimeMillis()
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end).orEmpty()
+            val map = HashMap<String, Long>()
+            for (s in stats) {
+                val ms = s.totalTimeInForeground
+                if (ms > 0L) {
+                    map[s.packageName] = (map[s.packageName] ?: 0L) + ms
+                }
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    data class CityWeatherSnapshot(
+        val place: String,
+        val tempC: Int,
+        val code: Int,
+        val condition: String,
+        val fetchedAtMs: Long
+    )
+
+    private val cityWeatherCache = java.util.concurrent.ConcurrentHashMap<String, CityWeatherSnapshot>()
+
+    suspend fun fetchCityWeather(cityQuery: String): CityWeatherSnapshot? {
+        val clean = cityQuery.trim()
+        if (clean.isEmpty()) return null
+        val key = clean.lowercase()
+        val cached = cityWeatherCache[key]
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < 20 * 60_000L) {
+            return cached
+        }
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                val encoded = URLEncoder.encode(clean, "UTF-8")
+                val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json"
+                val geoJson = (URL(geoUrl).openConnection() as HttpURLConnection).run {
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    inputStream.bufferedReader().use { it.readText() }
+                }
+                val results = JSONObject(geoJson).optJSONArray("results") ?: return@runCatching null
+                if (results.length() == 0) return@runCatching null
+                val first = results.getJSONObject(0)
+                val lat = first.getDouble("latitude")
+                val lon = first.getDouble("longitude")
+                val placeName = first.optString("name", clean)
+
+                val fUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code&timezone=auto"
+                val fJson = (URL(fUrl).openConnection() as HttpURLConnection).run {
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    inputStream.bufferedReader().use { it.readText() }
+                }
+                val current = JSONObject(fJson).getJSONObject("current")
+                val temp = Math.round(current.getDouble("temperature_2m")).toInt()
+                val code = current.getInt("weather_code")
+                val snap = CityWeatherSnapshot(
+                    place = placeName,
+                    tempC = temp,
+                    code = code,
+                    condition = weatherCodeLabel(code),
+                    fetchedAtMs = System.currentTimeMillis()
+                )
+                cityWeatherCache[key] = snap
+                snap
+            }.getOrNull()
+        }
     }
 
     companion object {

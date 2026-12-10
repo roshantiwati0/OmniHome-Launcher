@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class WaveAlign(val title: String) {
     LEFT("Left"),
+    CENTER("Centre"),
     RIGHT("Right")
 }
 
@@ -14,7 +15,8 @@ enum class WaveAlign(val title: String) {
 enum class WaveIconLook(val title: String) {
     ORIGINAL("App colours"),
     MONO("Grey"),
-    TINTED("Highlight colour")
+    TINTED("Highlight colour"),
+    THEMED("Themed")
 }
 
 /** What a tap on the round button of the Wave style does. */
@@ -30,6 +32,7 @@ enum class WaveButtonTap(val title: String) {
 enum class WaveSwipeAction(val title: String) {
     POPUP("Pop-up"),
     LINKED_APP("Second app"),
+    SHORTCUT("App shortcut"),
     NOTIFICATIONS("Clear its notifications"),
     NONE("Nothing")
 }
@@ -40,7 +43,10 @@ data class WavePopup(
     val appKey: String,
     val folderName: String = "",
     val folderKeys: List<String> = emptyList(),
-    val widgetId: String? = null
+    val widgetId: String? = null,
+    val shortcutPkg: String? = null,
+    val shortcutId: String? = null,
+    val shortcutLabel: String? = null
 )
 
 /** Everything that only the Wave style needs. All values have defaults so old backups still load. */
@@ -70,7 +76,12 @@ data class WaveConfig(
     val letterBubble: Boolean = true,
     val letterHaptics: Boolean = true,
     val searchContacts: Boolean = true,
-    val popups: List<WavePopup> = emptyList()
+    val popups: List<WavePopup> = emptyList(),
+    val directAlphabetLaunch: Boolean = false,
+    val quickActions: List<String> = emptyList(),
+    val widgetHeights: Map<String, Int> = emptyMap(),
+    val showScreenTime: Boolean = false,
+    val showSearchHiddenPrompt: Boolean = true
 ) {
     fun popupOf(appKey: String): WavePopup? = popups.firstOrNull { it.appKey == appKey }
 }

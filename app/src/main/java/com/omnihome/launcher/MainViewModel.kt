@@ -1,7 +1,20 @@
 package com.omnihome.launcher
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Context
+import android.view.View
+import com.omnihome.launcher.services.TodoReminderReceiver
+import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
+import com.omnihome.launcher.ui.components.AppLaunchTransitionState
+import com.omnihome.launcher.ui.extras.LayoutSnapshotHelper
+import com.omnihome.launcher.ui.extras.RoutineEngine
+import com.omnihome.launcher.ui.workbench.WorkbenchLaunchResult
+import com.omnihome.launcher.ui.workbench.WorkbenchLauncher
+import com.omnihome.launcher.ui.workbench.WorkbenchSet
+import java.util.UUID
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -121,6 +134,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _openFolderId = MutableStateFlow<String?>(null)
     val openFolderId: StateFlow<String?> = _openFolderId.asStateFlow()
 
+    var rootViewRef: View? = null
+    private var pendingLaunchBounds: android.graphics.Rect? = null
+    private var lastActiveRoutineId: String? = null
+
+    private val _openFolderBounds = MutableStateFlow<Rect?>(null)
+    val openFolderBounds: StateFlow<Rect?> = _openFolderBounds.asStateFlow()
+
+    private val _isWorkbenchOpen = MutableStateFlow(false)
+    val isWorkbenchOpen: StateFlow<Boolean> = _isWorkbenchOpen.asStateFlow()
+
+    private val _workbenchDraft = MutableStateFlow(WorkbenchSet(id = "draft", name = "Workbench"))
+    val workbenchDraft: StateFlow<WorkbenchSet> = _workbenchDraft.asStateFlow()
+
+    private val _isEdgePanelOpen = MutableStateFlow(false)
+    val isEdgePanelOpen: StateFlow<Boolean> = _isEdgePanelOpen.asStateFlow()
+
+    private val _isLockPageOpen = MutableStateFlow(false)
+    val isLockPageOpen: StateFlow<Boolean> = _isLockPageOpen.asStateFlow()
+
+    private val _settingsInitialTab = MutableStateFlow(0)
+    val settingsInitialTab: StateFlow<Int> = _settingsInitialTab.asStateFlow()
+
+    private val _appLaunchTransition = MutableStateFlow<AppLaunchTransitionState?>(null)
+    val appLaunchTransition: StateFlow<AppLaunchTransitionState?> = _appLaunchTransition.asStateFlow()
+
     private val _lockedAppPending = MutableStateFlow<AppEntry?>(null)
     val lockedAppPending: StateFlow<AppEntry?> = _lockedAppPending.asStateFlow()
 
@@ -199,6 +237,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         runCatching { appWidgetHost.startListening() }
         viewModelScope.launch {
+            telemetryProvider.telemetry
+                .distinctUntilChangedBy { "${it.hours}:${it.minutes}:${it.earphonesConnected}" }
+                .collect { t ->
+                    val s = settings.value
+                    val active = RoutineEngine.activeRoutine(s.routines, t.earphonesConnected)
+                    if (active != null && active.id != lastActiveRoutineId) {
+                        lastActiveRoutineId = active.id
+                        updateSettings { RoutineEngine.applyRoutineOverlay(it, active) }
+                    } else if (active == null) {
+                        lastActiveRoutineId = null
+                    }
+                    advanceSlideshowIfDue(onUnlock = false)
+                }
+        }
+        viewModelScope.launch {
             UpdateEvents.events.collect { event ->
                 when (event) {
                     is InstallEvent.NeedsConfirm -> _installConfirms.tryEmit(event.intent)
@@ -256,17 +309,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { _iconPacks.value = catalogRepo.discoverIconPacks() }
     }
 
-    fun launchApp(entry: AppEntry) {
+    private fun Rect.toAndroidRect(): android.graphics.Rect = android.graphics.Rect(
+        left.toInt(), top.toInt(), right.toInt(), bottom.toInt()
+    )
+
+    fun launchApp(entry: AppEntry, sourceBounds: Rect? = null) {
         if (entry.isLocked) {
+            pendingLaunchBounds = sourceBounds?.toAndroidRect()
             _lockedAppPending.value = entry
             return
         }
-        performActualLaunch(entry)
+        performActualLaunch(entry, sourceBounds?.toAndroidRect())
     }
 
-    fun launchKey(key: String) {
+    fun launchKey(key: String, sourceBounds: Rect? = null) {
         val match = appMap.value[key]
-        if (match != null) launchApp(match) else catalogRepo.launchPackage(key.substringBefore("/"))
+        if (match != null) launchApp(match, sourceBounds) else catalogRepo.launchPackage(key.substringBefore("/"))
     }
 
     fun launchPackage(pkg: String) {
@@ -276,18 +334,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun unlockPendingAppAndLaunch() {
         val entry = _lockedAppPending.value ?: return
+        val bounds = pendingLaunchBounds
+        pendingLaunchBounds = null
         _lockedAppPending.value = null
-        performActualLaunch(entry)
+        performActualLaunch(entry, bounds)
     }
 
     fun dismissAppLockPrompt() {
+        pendingLaunchBounds = null
         _lockedAppPending.value = null
     }
 
-    private fun performActualLaunch(entry: AppEntry) {
-        if (!catalogRepo.launchApp(entry)) {
+    private fun performActualLaunch(entry: AppEntry, sourceBounds: android.graphics.Rect? = null) {
+        val motion = settings.value.motion
+        val animStyle = motion.appLaunchAnim
+        val viewW = (rootViewRef?.width ?: 1080).coerceAtLeast(1).toFloat()
+        val viewH = (rootViewRef?.height ?: 2400).coerceAtLeast(1).toFloat()
+        val nx = if (sourceBounds != null && sourceBounds.width() > 4) {
+            (sourceBounds.exactCenterX() / viewW).coerceIn(0.08f, 0.92f)
+        } else 0.5f
+        val ny = if (sourceBounds != null && sourceBounds.height() > 4) {
+            (sourceBounds.exactCenterY() / viewH).coerceIn(0.08f, 0.92f)
+        } else 0.5f
+        if (!catalogRepo.launchApp(entry, sourceBounds, rootViewRef, animStyle)) {
             showToast("Could not open ${entry.displayName}")
             return
+        }
+        val token = System.currentTimeMillis()
+        if (animStyle != AppLaunchAnimStyle.NONE && !motion.reduceMotion) {
+            _appLaunchTransition.value = AppLaunchTransitionState(anchorX = nx, anchorY = ny, isOpening = true, token = token)
         }
         viewModelScope.launch {
             delay(350)
@@ -300,6 +375,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastUsed = System.currentTimeMillis()
                     ))
                 )
+            }
+            // Fallback clear if the target stayed in-app or system consumed resume
+            delay(900)
+            if (_appLaunchTransition.value?.let { it.token == token && it.isOpening } == true) {
+                _appLaunchTransition.value = null
             }
         }
     }
@@ -350,6 +430,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun loadShortcuts(entry: AppEntry): List<ShortcutEntry> = catalogRepo.loadShortcuts(entry.packageName)
+
+    suspend fun searchContacts(query: String): List<ContactSearchResult> = catalogRepo.searchContacts(query.trim())
 
     fun canReadShortcuts(): Boolean = catalogRepo.canReadShortcuts()
 
@@ -418,7 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rememberSearch(query)
         runCatching {
             app.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}"))
+                Intent(Intent.ACTION_VIEW, Uri.parse(settings.value.searchEngine.urlTemplate.replace("%s", Uri.encode(query))))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }
@@ -548,7 +630,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     withLayout(s, mode, layout.withoutItem(draggedId).trimmed()).copy(folders = folders)
                 }
-                GridItemType.WIDGET -> s
+                GridItemType.WIDGET, GridItemType.WORKBENCH_SET -> s
             }
         }
     }
@@ -570,6 +652,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 GridItemType.WIDGET -> out = dropWidget(out, item.ref)
+                GridItemType.WORKBENCH_SET -> Unit
             }
             out
         }
@@ -833,6 +916,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         out
     }
 
+    fun importWidgyDesigns(designs: List<WidgyWidgetConfig>) {
+        if (designs.isEmpty()) return
+        updateSettings { s ->
+            val existingIds = s.customWidgyConfigs.map { it.id }.toSet()
+            val fresh = designs.filterNot { it.id in existingIds }
+            s.copy(customWidgyConfigs = s.customWidgyConfigs + fresh)
+        }
+        showToast("Imported ${designs.size} design(s)")
+    }
+
+    fun duplicateDesktopWidget(mode: HomeMode, itemId: String) {
+        updateSettings { s ->
+            val layout = layoutOf(s, mode)
+            val srcItem = layout.items.firstOrNull { it.id == itemId && it.type == GridItemType.WIDGET } ?: return@updateSettings s
+            val srcWidget = s.widgets.firstOrNull { it.id == srcItem.ref } ?: return@updateSettings s
+            if (srcWidget.appWidgetId != null) return@updateSettings s
+            val copyWidget = srcWidget.copy(id = LayoutSeeder.newId("w"))
+            val nextLayout = layout.placeNew(
+                LayoutSeeder.newId("i"),
+                GridItemType.WIDGET,
+                copyWidget.id,
+                spanX = srcItem.spanX,
+                spanY = srcItem.spanY,
+                startPage = srcItem.page.coerceAtLeast(0)
+            )
+            withLayout(s.copy(widgets = s.widgets + copyWidget), mode, nextLayout)
+        }
+        showToast("Widget duplicated")
+    }
+
+    fun advanceSlideshowIfDue(onUnlock: Boolean, force: Boolean = false) {
+        val cur = settings.value.look.slideshow
+        if ((!cur.enabled && !force) || cur.uris.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val elapsedMs = now - cur.lastChangedAt
+        val intervalMs = cur.intervalMinutes.coerceAtLeast(1) * 60_000L
+        val due = force || (onUnlock && cur.onUnlock) || (!cur.onUnlock && elapsedMs >= intervalMs)
+        if (!due) return
+        val nextIdx = (cur.currentIndex + 1) % cur.uris.size
+        updateSettings { s ->
+            val ss = s.look.slideshow
+            if (ss.uris.isEmpty()) s
+            else s.copy(
+                look = s.look.copy(
+                    slideshow = ss.copy(
+                        currentIndex = nextIdx % ss.uris.size,
+                        lastChangedAt = now
+                    )
+                )
+            )
+        }
+    }
+
     fun moveListWidget(widgetId: String, delta: Int) = updateSettings { s ->
         fun shift(list: List<String>): List<String> {
             val m = list.toMutableList()
@@ -863,9 +999,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // -------------------------------------------------------------- gestures
 
-    fun executeGesture(action: GestureAction) {
+    fun executeGesture(action: GestureAction, gestureSlot: String? = null) {
         when (action) {
-            GestureAction.NONE, GestureAction.OPEN_APP -> Unit
+            GestureAction.NONE -> Unit
+            GestureAction.OPEN_APP -> {
+                val targetKey = gestureSlot?.let { settings.value.gestures.appKeys[it] }
+                if (!targetKey.isNullOrBlank()) launchKey(targetKey)
+            }
+            GestureAction.OPEN_WORKBENCH -> setWorkbenchOpen(true)
+            GestureAction.OPEN_LOCK_PAGE -> setLockPageOpen(true)
+            GestureAction.ONE_HAND_MODE -> updateSettings { it.copy(oneHandMode = !it.oneHandMode) }
             GestureAction.OPEN_DRAWER -> _isDrawerOpen.value = true
             GestureAction.OPEN_SEARCH -> setSearchOpen(true)
             GestureAction.OPEN_CONTROL_CENTER -> _isControlCenterOpen.value = true
@@ -931,9 +1074,230 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setControlCenterOpen(open: Boolean) { _isControlCenterOpen.value = open }
     fun setStudioOpen(open: Boolean) { _isStudioOpen.value = open }
-    fun setSettingsOpen(open: Boolean) { _isSettingsOpen.value = open }
+    fun setSettingsOpen(open: Boolean) {
+        if (open) _settingsInitialTab.value = 0
+        _isSettingsOpen.value = open
+    }
     fun setHomeMenuOpen(open: Boolean) { _isHomeMenuOpen.value = open }
-    fun setOpenFolder(folderId: String?) { _openFolderId.value = folderId }
+    fun setOpenFolder(folderId: String?, bounds: Rect? = null) {
+        _openFolderBounds.value = bounds
+        _openFolderId.value = folderId
+    }
+
+    fun openSettingsTab(tabIndex: Int) {
+        _settingsInitialTab.value = tabIndex
+        _isSettingsOpen.value = true
+    }
+
+    fun setWorkbenchOpen(open: Boolean) {
+        if (open) closeTransientOverlays()
+        _isWorkbenchOpen.value = open
+    }
+
+    fun setEdgePanelOpen(open: Boolean) {
+        if (open) {
+            _appMenu.value = null
+            _widgetMenu.value = null
+            _openFolderBounds.value = null
+            _isHomeMenuOpen.value = false
+        }
+        _isEdgePanelOpen.value = open
+    }
+
+    fun setLockPageOpen(open: Boolean) {
+        if (open) closeTransientOverlays()
+        _isLockPageOpen.value = open
+    }
+
+    fun openInWorkbench(appKey: String) {
+        val cur = _workbenchDraft.value
+        val limit = cur.layout.maxApps.coerceAtMost(5)
+        val keys = if (appKey in cur.appKeys) cur.appKeys
+        else if (cur.appKeys.size < limit) cur.appKeys + appKey
+        else cur.appKeys.dropLast(1) + appKey
+        _workbenchDraft.value = cur.copy(appKeys = keys)
+        closeTransientOverlays()
+        _isWorkbenchOpen.value = true
+    }
+
+    fun updateWorkbenchDraft(set: WorkbenchSet) {
+        _workbenchDraft.value = set
+    }
+
+    fun saveWorkbenchSet(name: String, draft: WorkbenchSet) {
+        val cleanName = name.trim().ifEmpty { "Workspace" }
+        val isPersisted = settings.value.workbenchSets.any { it.id == draft.id }
+        val id = if (isPersisted) draft.id else "wb_${UUID.randomUUID().toString().take(8)}"
+        val saved = draft.copy(id = id, name = cleanName, lastUsedAt = System.currentTimeMillis())
+        _workbenchDraft.value = saved
+        updateSettings { s ->
+            val list = s.workbenchSets.filterNot { it.id == id } + saved
+            val recent = (listOf(id) + s.recentWorkbenchSetIds.filterNot { it == id }).take(6)
+            s.copy(workbenchSets = list, recentWorkbenchSetIds = recent)
+        }
+    }
+
+    fun renameWorkbenchSet(id: String, name: String) {
+        val clean = name.trim().ifEmpty { return }
+        if (_workbenchDraft.value.id == id) {
+            _workbenchDraft.value = _workbenchDraft.value.copy(name = clean)
+        }
+        updateSettings { s ->
+            s.copy(workbenchSets = s.workbenchSets.map { if (it.id == id) it.copy(name = clean) else it })
+        }
+    }
+
+    fun deleteWorkbenchSet(id: String) {
+        updateSettings { s ->
+            s.copy(
+                workbenchSets = s.workbenchSets.filterNot { it.id == id },
+                recentWorkbenchSetIds = s.recentWorkbenchSetIds.filterNot { it == id },
+                nova = s.nova.withoutRef(GridItemType.WORKBENCH_SET, id).trimmed(),
+                ios = s.ios.withoutRef(GridItemType.WORKBENCH_SET, id).trimmed()
+            )
+        }
+    }
+
+    fun loadWorkbenchSet(set: WorkbenchSet) {
+        _workbenchDraft.value = set
+    }
+
+    fun markWorkbenchSetLaunched(set: WorkbenchSet) {
+        if (settings.value.workbenchSets.none { it.id == set.id }) return
+        val now = System.currentTimeMillis()
+        updateSettings { s ->
+            s.copy(
+                workbenchSets = s.workbenchSets.map { if (it.id == set.id) it.copy(lastUsedAt = now) else it },
+                recentWorkbenchSetIds = (listOf(set.id) + s.recentWorkbenchSetIds.filterNot { it == set.id }).take(6)
+            )
+        }
+    }
+
+    fun pinWorkbenchSetToHome(set: WorkbenchSet) {
+        val mode = if (settings.value.homeMode == HomeMode.IOS) HomeMode.IOS else HomeMode.GRID
+        val already = settings.value.workbenchSets.firstOrNull { it.id == set.id }
+        val finalSet = already ?: set.copy(id = "wb_${UUID.randomUUID().toString().take(8)}")
+        updateSettings { s ->
+            val updatedSets = if (already != null) s.workbenchSets else s.workbenchSets + finalSet
+            val layout = layoutOf(s, mode)
+            val nextLayout = layout.placeNew(
+                LayoutSeeder.newId("i"),
+                GridItemType.WORKBENCH_SET,
+                finalSet.id,
+                startPage = visibleDesktopPage.coerceIn(0, layout.pageCount - 1)
+            )
+            withLayout(s, mode, nextLayout).copy(workbenchSets = updatedSets)
+        }
+    }
+
+    fun launchWorkbenchSetById(id: String) {
+        val set = settings.value.workbenchSets.firstOrNull { it.id == id } ?: run {
+            showToast("Saved Workbench set not found")
+            return
+        }
+        val resolved = set.appKeys.mapNotNull { appMap.value[it] }
+        if (resolved.isEmpty()) {
+            _workbenchDraft.value = set
+            setWorkbenchOpen(true)
+            return
+        }
+        markWorkbenchSetLaunched(set)
+        when (val result = WorkbenchLauncher.launchSet(app, resolved, set.layout, set.splitX, set.splitY, set.floatingRect)) {
+            is WorkbenchLaunchResult.FreeformLaunched -> showToast("Launched ${result.launchedCount}/${result.requestedCount} windows")
+            is WorkbenchLaunchResult.AdjacentFallbackLaunched -> showToast("Opened ${result.launchedCount} apps side-by-side")
+            is WorkbenchLaunchResult.FirstAppFallback -> {
+                showToast("Freeform off - opened ${result.appLabel}")
+                if (result.showGuide && !settings.value.workbenchGuideShown) {
+                    _workbenchDraft.value = set
+                    setWorkbenchOpen(true)
+                }
+            }
+            is WorkbenchLaunchResult.Failed -> showToast(result.reason)
+        }
+    }
+
+    fun setAtomicCardSize(mode: HomeMode, itemId: String, appKey: String, spanX: Int, spanY: Int) {
+        resizeItem(mode, itemId, spanX, spanY)
+        updateSettings { s ->
+            val cards = s.atomicCards.toMutableMap()
+            if (spanX > 1 || spanY > 1) {
+                val cur = cards[itemId] ?: cards[appKey] ?: AtomicCardConfig(appKey)
+                cards[itemId] = cur
+            } else {
+                cards.remove(itemId)
+            }
+            s.copy(atomicCards = cards)
+        }
+    }
+
+    fun setAtomicCardWidget(itemId: String, appKey: String, kind: ReadyWidgetKind?) {
+        updateSettings { s ->
+            val cards = s.atomicCards.toMutableMap()
+            val cur = cards[itemId] ?: AtomicCardConfig(appKey)
+            cards[itemId] = cur.copy(widgetKind = kind)
+            s.copy(atomicCards = cards)
+        }
+    }
+
+    fun toggleBigFolder(mode: HomeMode, folderId: String, itemId: String) {
+        val isBig = folderId in settings.value.bigFolders
+        val targetSpan = if (isBig) 1 else 2
+        resizeItem(mode, itemId, targetSpan, targetSpan)
+        updateSettings { s ->
+            val next = if (isBig) s.bigFolders - folderId else (s.bigFolders + folderId).distinct()
+            s.copy(bigFolders = next)
+        }
+    }
+
+    fun setFolderCustomIcon(folderId: String, uri: String?) {
+        updateSettings { s ->
+            val map = s.folderCustomIcons.toMutableMap()
+            if (uri.isNullOrBlank()) map.remove(folderId) else map[folderId] = uri
+            s.copy(folderCustomIcons = map)
+        }
+    }
+
+    fun loadSavedHomeLayout(id: String) {
+        val target = settings.value.savedLayouts.firstOrNull { it.id == id } ?: return
+        updateSettings { LayoutSnapshotHelper.applySavedLayout(it, target) }
+        showToast("Switched to \"${target.name}\"")
+    }
+
+    fun addTodoToList(text: String, listId: String = "", dueEpochDay: Long = 0L, reminderAtMillis: Long = 0L) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val id = "t_${System.currentTimeMillis()}"
+        updateSettings { s ->
+            s.copy(
+                todoItems = s.todoItems + TodoItem(
+                    id = id,
+                    text = clean,
+                    done = false,
+                    dueEpochDay = dueEpochDay,
+                    listId = listId,
+                    reminderAtMillis = reminderAtMillis
+                )
+            )
+        }
+        if (reminderAtMillis > System.currentTimeMillis()) {
+            runCatching {
+                val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val intent = Intent(app, TodoReminderReceiver::class.java).apply {
+                    putExtra(TodoReminderReceiver.EXTRA_TEXT, clean)
+                    putExtra(TodoReminderReceiver.EXTRA_ID, id.hashCode())
+                }
+                val pi = PendingIntent.getBroadcast(
+                    app,
+                    id.hashCode(),
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, reminderAtMillis, pi)
+            }
+        }
+    }
+
+    suspend fun fetchCityWeather(city: String) = telemetryProvider.fetchCityWeather(city)
 
     fun showAppMenu(request: AppMenuRequest) { _appMenu.value = request }
     fun dismissAppMenu() { _appMenu.value = null }
@@ -947,6 +1311,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEditingWidget(id: String?) {
         _widgetMenu.value = null
+        _isEdgePanelOpen.value = false
+        _openFolderBounds.value = null
         _editingWidgetId.value = id
     }
 
@@ -983,6 +1349,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _vaultPrompt.value = false
         _appMenu.value = null
         _widgetMenu.value = null
+        _isEdgePanelOpen.value = false
+        _openFolderBounds.value = null
     }
 
     fun closeAllOverlays() {
@@ -994,13 +1362,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _editingAppKey.value = null
         _editingWidgetId.value = null
         _widgetPickerTarget.value = null
+        _isWorkbenchOpen.value = false
+        _isLockPageOpen.value = false
     }
 
     fun anyOverlayOpen(): Boolean =
         _isDrawerOpen.value || _isSearchOpen.value || _isControlCenterOpen.value || _isStudioOpen.value ||
             _isSettingsOpen.value || _isHomeMenuOpen.value || _openFolderId.value != null || _lockedAppPending.value != null ||
             _hiddenVaultOpen.value || _vaultPrompt.value || _appMenu.value != null || _widgetMenu.value != null ||
-            _editingAppKey.value != null || _editingWidgetId.value != null || _widgetPickerTarget.value != null
+            _editingAppKey.value != null || _editingWidgetId.value != null || _widgetPickerTarget.value != null || _isWorkbenchOpen.value || _isEdgePanelOpen.value || _isLockPageOpen.value
 
     /**
      * Back closes whatever is on top. Returns false when nothing was open,
@@ -1015,6 +1385,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _editingAppKey.value != null -> _editingAppKey.value = null
             _editingWidgetId.value != null -> _editingWidgetId.value = null
             _widgetPickerTarget.value != null -> _widgetPickerTarget.value = null
+            _isWorkbenchOpen.value -> _isWorkbenchOpen.value = false
+            _isEdgePanelOpen.value -> _isEdgePanelOpen.value = false
+            _isLockPageOpen.value -> _isLockPageOpen.value = false
             _isStudioOpen.value -> _isStudioOpen.value = false
             _isSettingsOpen.value -> _isSettingsOpen.value = false
             _isControlCenterOpen.value -> _isControlCenterOpen.value = false
@@ -1035,7 +1408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _homeEvents.tryEmit(Unit)
             val action = settings.value.gestures.homeButton
-            if (action != GestureAction.NONE) executeGesture(action)
+            if (action != GestureAction.NONE) executeGesture(action, "homeButton")
         }
     }
 
@@ -1140,6 +1513,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Called by the activity every time it returns to the front. */
     fun onActivityResumed() {
         _resumeTick.value += 1
+        val curTrans = _appLaunchTransition.value
+        if (curTrans != null && curTrans.isOpening) {
+            val closing = curTrans.copy(isOpening = false)
+            _appLaunchTransition.value = closing
+            val clearMs = (360f * settings.value.motion.speedScale.coerceIn(0.5f, 2f)).toLong().coerceIn(140L, 700L)
+            viewModelScope.launch {
+                delay(clearMs)
+                if (_appLaunchTransition.value?.token == closing.token) {
+                    _appLaunchTransition.value = null
+                }
+            }
+        }
         val s = settings.value
         if (settingsLoaded.value && s.onboardingDone) {
             val state = _updateState.value
@@ -1154,6 +1539,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         telemetryProvider.refreshWeatherAsync()
         telemetryProvider.refreshWallpaperPalette()
+        advanceSlideshowIfDue(onUnlock = true)
     }
 
     /** Called after the user answered a permission dialog. */

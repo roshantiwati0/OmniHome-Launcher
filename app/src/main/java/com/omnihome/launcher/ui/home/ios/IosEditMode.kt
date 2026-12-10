@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,7 @@ import com.omnihome.launcher.data.model.*
 import com.omnihome.launcher.ui.components.AnchoredPopup
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.ChoiceRow
+import com.omnihome.launcher.ui.components.ClickRow
 import com.omnihome.launcher.ui.components.MenuDivider
 import com.omnihome.launcher.ui.components.MenuHeader
 import com.omnihome.launcher.ui.components.MenuRow
@@ -197,6 +199,12 @@ fun IosItemMenu(
                     close()
                 }
             }
+            if (!stacked && widget != null && widget.appWidgetId == null && !frontId.startsWith("ext_")) {
+                MenuRow(Icons.Rounded.ContentCopy, "Duplicate") {
+                    vm.duplicateDesktopWidget(mode, item.id)
+                    close()
+                }
+            }
             if (stacked) {
                 MenuRow(Icons.Rounded.Layers, "Next in stack", trailing = "${members.indexOf(shownId) + 1} of ${members.size}") {
                     onNextInStack(frontId)
@@ -343,8 +351,18 @@ fun IosCustomizeSheet(vm: MainViewModel, settings: LauncherSettings, onClose: ()
             "Hide app names", options.hideLabels || options.iconSize == IosIconSize.LARGE,
             if (options.iconSize == IosIconSize.LARGE) "Large icons never show names" else null
         ) { on -> set { it.copy(hideLabels = on) } }
+        ChoiceRow("Page transition", NovaScrollEffect.entries, options.pageEffect, { it.title }) { eff ->
+            set { it.copy(pageEffect = eff) }
+        }
+        ChoiceRow("Icon look", com.omnihome.launcher.data.model.IconLookStyle.entries, settings.look.iconLook, { it.title }) { lookStyle ->
+            vm.updateSettings { it.copy(look = it.look.copy(iconLook = lookStyle)) }
+        }
         SwitchRow("Hide page dots", options.hidePageDots) { on -> set { it.copy(hidePageDots = on) } }
         SwitchRow("Search button above the dock", options.showSearchPill) { on -> set { it.copy(showSearchPill = on) } }
+        ClickRow("More icons, dock & animation settings", value = "Customize") {
+            onClose()
+            vm.openSettingsTab(1)
+        }
     }
 }
 
@@ -354,6 +372,13 @@ private fun swapPages(vm: MainViewModel, a: Int, b: Int) {
     vm.updateSettings { s ->
         val l = s.ios
         if (a !in 0 until l.pageCount || b !in 0 until l.pageCount) return@updateSettings s
+        val swappedHidden = s.look.hiddenHomePages.map { p ->
+            when (p) {
+                a -> b
+                b -> a
+                else -> p
+            }
+        }.distinct()
         s.copy(
             ios = l.copy(
                 items = l.items.map {
@@ -363,7 +388,8 @@ private fun swapPages(vm: MainViewModel, a: Int, b: Int) {
                         else -> it
                     }
                 }
-            )
+            ),
+            look = s.look.copy(hiddenHomePages = swappedHidden)
         )
     }
 }
@@ -376,7 +402,18 @@ private fun deletePage(vm: MainViewModel, layout: DesktopLayout, page: Int) {
         if (l.items.any { it.page == page }) return@updateSettings s
         val shifted = l.items.map { if (it.page > page) it.copy(page = it.page - 1) else it }
         val count = (if (page < l.pageCount) l.pageCount - 1 else l.pageCount).coerceAtLeast(1)
-        pruneStacks(s.copy(ios = l.copy(items = shifted, pageCount = count)))
+        val shiftedHidden = s.look.hiddenHomePages
+            .filter { it != page }
+            .map { if (it > page) it - 1 else it }
+            .filter { it in 0 until count }
+            .distinct()
+        val safeHidden = if (shiftedHidden.size >= count) shiftedHidden.drop(1) else shiftedHidden
+        pruneStacks(
+            s.copy(
+                ios = l.copy(items = shifted, pageCount = count),
+                look = s.look.copy(hiddenHomePages = safeHidden)
+            )
+        )
     }
 }
 
@@ -403,6 +440,10 @@ fun IosPageManager(
     onClose: () -> Unit
 ) {
     val layout = settings.ios
+    val hiddenPages = remember(settings.look.hiddenHomePages, layout.pageCount) {
+        settings.look.hiddenHomePages.filter { it in 0 until layout.pageCount }.toSet()
+    }
+    val visibleCount = (layout.pageCount - hiddenPages.size).coerceAtLeast(0)
     var askDelete by remember { mutableStateOf<Int?>(null) }
     BackHandler { onClose() }
     IosBackdropBlur(settings.blurIntensity)
@@ -434,16 +475,19 @@ fun IosPageManager(
         ) {
             items(layout.pageCount, key = { it }) { page ->
                 val pageItems = layout.pageItems(page)
+                val isHidden = page in hiddenPages
+                val canToggleHide = isHidden || visibleCount > 1
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     BoxWithConstraints(
                         Modifier
                             .fillMaxWidth()
                             .aspectRatio(0.62f)
+                            .graphicsLayer { alpha = if (isHidden) 0.45f else 1f }
                             .clip(RoundedCornerShape(22.dp))
                             .background(Color(0x2EFFFFFF))
                             .border(
                                 if (page == currentPage) 2.dp else 1.dp,
-                                if (page == currentPage) Color.White else Color(0x33FFFFFF),
+                                if (page == currentPage) Color.White else if (isHidden) Color(0x26FFFFFF) else Color(0x33FFFFFF),
                                 RoundedCornerShape(22.dp)
                             )
                             .clickable { onGoTo(page) }
@@ -474,6 +518,13 @@ fun IosPageManager(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0x4DFFFFFF))
                                     )
+
+                                    GridItemType.WORKBENCH_SET -> Box(
+                                        Modifier
+                                            .size(icon)
+                                            .clip(IosIconShape)
+                                            .background(Color(0x6638BDF8))
+                                    )
                                 }
                             }
                         }
@@ -492,6 +543,47 @@ fun IosPageManager(
                         SmallRound(Icons.Rounded.Delete, "Delete page", layout.pageCount > 1, Color(0xFFFF6B6B)) {
                             if (pageItems.isEmpty()) deletePage(vm, layout, page) else askDelete = page
                         }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clip(CircleShape)
+                            .background(if (!isHidden) Color(0x33FFFFFF) else Color(0x14FFFFFF))
+                            .clickable {
+                                if (!canToggleHide) {
+                                    vm.showToast("At least one page must stay visible")
+                                } else {
+                                    vm.updateSettings { s ->
+                                        val validHidden = s.look.hiddenHomePages
+                                            .filter { it in 0 until s.ios.pageCount }
+                                            .distinct()
+                                        val nextHidden = if (page in validHidden) {
+                                            validHidden - page
+                                        } else if (s.ios.pageCount - validHidden.size > 1) {
+                                            validHidden + page
+                                        } else {
+                                            validHidden
+                                        }
+                                        s.copy(look = s.look.copy(hiddenHomePages = nextHidden))
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
+                            contentDescription = if (isHidden) "Hidden" else "Visible",
+                            tint = if (isHidden) Color(0xFF94A3B8) else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isHidden) "Hidden" else "Visible",
+                            color = if (isHidden) Color(0xFF94A3B8) else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }

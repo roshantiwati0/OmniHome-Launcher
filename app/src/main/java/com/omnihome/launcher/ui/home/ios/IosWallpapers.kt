@@ -69,6 +69,8 @@ private fun previewBrush(w: IosWallpaper): Brush {
     }
 }
 
+fun wallpaperBrush(w: IosWallpaper): Brush = previewBrush(w)
+
 private fun renderWallpaper(w: IosWallpaper, width: Int, height: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val colors = w.colors.map { it.toInt() }.toIntArray()

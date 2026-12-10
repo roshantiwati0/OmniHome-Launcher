@@ -6,12 +6,21 @@ import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -20,20 +29,45 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -46,35 +80,107 @@ import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.components.AppEditDialog
 import com.omnihome.launcher.ui.components.AppMenuOverlay
+import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.ui.components.AssistiveTouchOrb
 import com.omnihome.launcher.ui.components.ControlCenterSheet
 import com.omnihome.launcher.ui.components.DynamicIslandPill
+import com.omnihome.launcher.ui.components.EdgePanelOverlay
 import com.omnihome.launcher.ui.components.FolderOverlay
+import com.omnihome.launcher.ui.components.HapticsLevel
+import com.omnihome.launcher.ui.components.LocalOmniMotion
 import com.omnihome.launcher.ui.components.PinPromptOverlay
 import com.omnihome.launcher.ui.drawer.AppDrawerOverlay
 import com.omnihome.launcher.ui.drawer.HiddenAppsOverlay
 import com.omnihome.launcher.ui.drawer.SearchOverlay
+import com.omnihome.launcher.ui.extras.LauncherLockPage
 import com.omnihome.launcher.ui.home.HomeMenuSheet
 import com.omnihome.launcher.ui.home.IosHome
 import com.omnihome.launcher.ui.home.NiagaraHome
 import com.omnihome.launcher.ui.home.NovaHome
 import com.omnihome.launcher.ui.home.SmartHome
 import com.omnihome.launcher.ui.home.WidgetListMenuOverlay
+import com.omnihome.launcher.ui.look.LauncherWallpaperLayer
 import com.omnihome.launcher.ui.onboarding.OnboardingScreen
 import com.omnihome.launcher.ui.settings.SuperSettingsScreen
 import com.omnihome.launcher.ui.settings.UpdateBanner
 import com.omnihome.launcher.ui.studio.WidgetStudioScreen
+import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.theme.OmniHomeTheme
 import com.omnihome.launcher.ui.widgets.WidgetEditorOverlay
 import com.omnihome.launcher.ui.widgets.WidgetPickerOverlay
+import com.omnihome.launcher.ui.workbench.WorkbenchScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.sqrt
 
 class MainActivity : FragmentActivity() {
 
     private val vm: MainViewModel by viewModels()
     private var biometricAvailable by mutableStateOf(false)
     private var runtimeRequestAt = 0L
+    private var isActivityResumed = false
+    private var shakeListenerRegistered = false
+    private var shakeLastTriggerAtMs = 0L
+    private var shakePeakAtMs = 0L
+    private var shakePeakCount = 0
+    private var volUpLongPressed = false
+    private var volDownLongPressed = false
+
+    private val sensorManager: SensorManager? by lazy {
+        getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    }
+
+    private val shakeListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+            val s = vm.settings.value
+            val action = s.gestures.shakeAction
+            if (!isActivityResumed || !vm.settingsLoaded.value || !s.onboardingDone || action == GestureAction.NONE) {
+                syncShakeSensor()
+                return
+            }
+            if (!hasWindowFocus()) return
+            if (vm.lockedAppPending.value != null || vm.vaultPrompt.value ||
+                vm.editingAppKey.value != null || vm.editingWidgetId.value != null
+            ) {
+                return
+            }
+
+            val gx = event.values[0] / SensorManager.GRAVITY_EARTH
+            val gy = event.values[1] / SensorManager.GRAVITY_EARTH
+            val gz = event.values[2] / SensorManager.GRAVITY_EARTH
+            val gForce = sqrt(gx * gx + gy * gy + gz * gz)
+            val netForce = abs(gForce - 1f)
+            if (netForce <= 1.55f) return
+
+            val now = SystemClock.elapsedRealtime()
+            if (now - shakeLastTriggerAtMs < 1000L) return
+
+            if (netForce > 2.3f) {
+                shakePeakCount = 0
+                shakeLastTriggerAtMs = now
+                triggerHardwareGesture(action, "shake")
+                return
+            }
+
+            if (now - shakePeakAtMs <= 450L) {
+                shakePeakCount += 1
+            } else {
+                shakePeakCount = 1
+            }
+            shakePeakAtMs = now
+            if (shakePeakCount >= 2) {
+                shakePeakCount = 0
+                shakeLastTriggerAtMs = now
+                triggerHardwareGesture(action, "shake")
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     private val runtimePermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -124,6 +230,15 @@ class MainActivity : FragmentActivity() {
                 runCatching { startActivity(confirm) }.onFailure { vm.showToast("Could not open the install screen") }
             }
         }
+        lifecycleScope.launch {
+            vm.settingsLoaded.collect { syncShakeSensor() }
+        }
+        lifecycleScope.launch {
+            vm.settings
+                .map { it.onboardingDone to it.gestures.shakeAction }
+                .distinctUntilChanged()
+                .collect { syncShakeSensor() }
+        }
 
         setContent {
             val settings by vm.settings.collectAsState()
@@ -137,7 +252,8 @@ class MainActivity : FragmentActivity() {
                         biometricAvailable = biometricAvailable,
                         onBiometric = ::showBiometric,
                         onBlur = ::applyBlur,
-                        onImmersive = ::applyImmersive
+                        onImmersive = ::applyImmersive,
+                        onAllowLandscape = ::applyOrientation
                     )
                 }
             }
@@ -147,7 +263,127 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         vm.onActivityResumed()
+        syncShakeSensor()
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        syncShakeSensor()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (shakeListenerRegistered) {
+            sensorManager?.unregisterListener(shakeListener)
+            shakeListenerRegistered = false
+        }
+        super.onDestroy()
+    }
+
+    private fun syncShakeSensor() {
+        val s = vm.settings.value
+        val shouldListen = isActivityResumed &&
+            vm.settingsLoaded.value &&
+            s.onboardingDone &&
+            s.gestures.shakeAction != GestureAction.NONE
+        val sm = sensorManager ?: return
+        if (shouldListen && !shakeListenerRegistered) {
+            val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+            shakePeakCount = 0
+            shakePeakAtMs = 0L
+            shakeListenerRegistered = sm.registerListener(shakeListener, accel, SensorManager.SENSOR_DELAY_UI)
+        } else if (!shouldListen && shakeListenerRegistered) {
+            sm.unregisterListener(shakeListener)
+            shakeListenerRegistered = false
+            shakePeakCount = 0
+        }
+    }
+
+    private fun triggerHardwareGesture(action: GestureAction, slot: String) {
+        if (vm.settings.value.motion.hapticsLevel != HapticsLevel.OFF) {
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+        vm.executeGesture(action, slot)
+    }
+
+    private fun volumeHoldActionFor(keyCode: Int): GestureAction {
+        if (!vm.settingsLoaded.value) return GestureAction.NONE
+        val s = vm.settings.value
+        if (!s.onboardingDone) return GestureAction.NONE
+        if (vm.lockedAppPending.value != null || vm.vaultPrompt.value) return GestureAction.NONE
+        return when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> s.gestures.volumeUpHoldAction
+            KeyEvent.KEYCODE_VOLUME_DOWN -> s.gestures.volumeDownHoldAction
+            else -> GestureAction.NONE
+        }
+    }
+
+    private fun adjustSystemVolume(keyCode: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val direction = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            AudioManager.ADJUST_RAISE
+        } else {
+            AudioManager.ADJUST_LOWER
+        }
+        runCatching {
+            am.adjustSuggestedStreamVolume(
+                direction,
+                AudioManager.USE_DEFAULT_STREAM_TYPE,
+                AudioManager.FLAG_SHOW_UI
+            )
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val action = volumeHoldActionFor(keyCode)
+            if (action != GestureAction.NONE) {
+                if (event.repeatCount == 0) {
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) volUpLongPressed = false else volDownLongPressed = false
+                    event.startTracking()
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val action = volumeHoldActionFor(keyCode)
+            if (action != GestureAction.NONE) {
+                val slot = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    volUpLongPressed = true
+                    "volUpHold"
+                } else {
+                    volDownLongPressed = true
+                    "volDownHold"
+                }
+                triggerHardwareGesture(action, slot)
+                return true
+            }
+        }
+        return super.onKeyLongPress(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val action = volumeHoldActionFor(keyCode)
+            if (action != GestureAction.NONE) {
+                val wasLong = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    volUpLongPressed.also { volUpLongPressed = false }
+                } else {
+                    volDownLongPressed.also { volDownLongPressed = false }
+                }
+                if (!wasLong && !event.isCanceled) {
+                    adjustSystemVolume(keyCode)
+                }
+                return true
+            }
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -220,6 +456,13 @@ class MainActivity : FragmentActivity() {
                 openSettingsPage(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri),
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                )
+            }
+            "usage_stats" -> {
+                vm.showToast("Find OmniHome and allow usage access")
+                openSettingsPage(
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkgUri),
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                 )
             }
             "install_updates" -> {
@@ -363,6 +606,14 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun applyOrientation(allowLandscape: Boolean) {
+        requestedOrientation = if (allowLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
     private companion object {
         const val REQUEST_CONFIGURE_WIDGET = 7341
     }
@@ -392,9 +643,18 @@ private fun LauncherRoot(
     biometricAvailable: Boolean,
     onBiometric: (String, () -> Unit) -> Unit,
     onBlur: (Boolean, Float) -> Unit,
-    onImmersive: (Boolean) -> Unit
+    onImmersive: (Boolean) -> Unit,
+    onAllowLandscape: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val rootView = LocalView.current
+    DisposableEffect(rootView) {
+        vm.rootViewRef = rootView
+        onDispose {
+            if (vm.rootViewRef === rootView) vm.rootViewRef = null
+        }
+    }
+
     val apps by vm.apps.collectAsState()
     val appMap by vm.appMap.collectAsState()
     val drawerOpen by vm.isDrawerOpen.collectAsState()
@@ -404,11 +664,21 @@ private fun LauncherRoot(
     val settingsOpen by vm.isSettingsOpen.collectAsState()
     val homeMenuOpen by vm.isHomeMenuOpen.collectAsState()
     val openFolderId by vm.openFolderId.collectAsState()
+    val workbenchOpen by vm.isWorkbenchOpen.collectAsState()
+    val workbenchDraft by vm.workbenchDraft.collectAsState()
+    val edgePanelOpen by vm.isEdgePanelOpen.collectAsState()
+    val lockPageOpen by vm.isLockPageOpen.collectAsState()
+    val appLaunchTransition by vm.appLaunchTransition.collectAsState()
     val lockedApp by vm.lockedAppPending.collectAsState()
     val vaultPrompt by vm.vaultPrompt.collectAsState()
     val vaultOpen by vm.hiddenVaultOpen.collectAsState()
+    val telemetry by vm.telemetry.collectAsState()
+    val mediaState by vm.mediaState.collectAsState()
+    val notifications by vm.notifications.collectAsState()
     val toast by vm.toastMessage.collectAsState()
     val mode = settings.homeMode
+    val motion = LocalOmniMotion.current
+    val tokens = LocalOmniTokens.current
     val useBiometric = settings.useBiometricLock && biometricAvailable
 
     // Back never leaves the launcher: it closes whatever is on top
@@ -423,9 +693,10 @@ private fun LauncherRoot(
     }
 
     LaunchedEffect(settings.ultraImmersiveMode) { onImmersive(settings.ultraImmersiveMode) }
+    LaunchedEffect(settings.allowLandscape) { onAllowLandscape(settings.allowLandscape) }
 
     val blurWanted = (drawerOpen && mode == HomeMode.GRID) || searchOpen || controlCenterOpen ||
-        homeMenuOpen || openFolderId != null
+        homeMenuOpen || openFolderId != null || edgePanelOpen
     LaunchedEffect(blurWanted, settings.blurIntensity) { onBlur(blurWanted, settings.blurIntensity) }
 
     // with Control Center switched off, the same gesture opens the phone's own quick settings
@@ -436,7 +707,35 @@ private fun LauncherRoot(
         }
     }
 
+    val homeScale by animateFloatAsState(
+        targetValue = when {
+            workbenchOpen || lockPageOpen -> 0.92f
+            appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && !motion.reduceMotion -> {
+                when (motion.appLaunchAnim) {
+                    AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP -> 1.08f
+                    else -> 0.94f
+                }
+            }
+            else -> 1f
+        },
+        animationSpec = motion.spatialSpring(),
+        label = "home_scale_back"
+    )
+    val homeAlpha by animateFloatAsState(
+        targetValue = when {
+            workbenchOpen || lockPageOpen -> 0.65f
+            appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && !motion.reduceMotion -> 0.84f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = if (motion.reduceMotion) 0 else 220),
+        label = "home_fade_back"
+    )
+    val homePivot = appLaunchTransition?.let { TransformOrigin(it.anchorX, it.anchorY) } ?: TransformOrigin.Center
+
     Box(Modifier.fillMaxSize()) {
+        if (settings.onboardingDone && (mode == HomeMode.SMART || mode == HomeMode.WAVE)) {
+            LauncherWallpaperLayer(settings = settings, currentPage = 0)
+        }
         if (settings.wallpaperDim > 0.001f) {
             Box(
                 Modifier
@@ -447,12 +746,62 @@ private fun LauncherRoot(
 
         if (settings.onboardingDone) {
             // the four styles keep separate state, so each one is its own subtree
-            key(mode) {
-                when (mode) {
-                    HomeMode.GRID -> NovaHome(vm, settings, appMap)
-                    HomeMode.SMART -> SmartHome(vm, settings, appMap, apps)
-                    HomeMode.WAVE -> NiagaraHome(vm, settings, appMap, apps)
-                    HomeMode.IOS -> IosHome(vm, settings, appMap, apps)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        transformOrigin = homePivot
+                        scaleX = homeScale
+                        scaleY = homeScale
+                        alpha = homeAlpha
+                    }
+            ) {
+                if (settings.oneHandMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.28f)
+                            .clickable { vm.updateSettings { it.copy(oneHandMode = false) } }
+                            .statusBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(tokens.glassSurface)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                "One-hand mode",
+                                color = tokens.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Tap for full reach",
+                                color = tokens.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    key(mode) {
+                        when (mode) {
+                            HomeMode.GRID -> NovaHome(vm, settings, appMap)
+                            HomeMode.SMART -> SmartHome(vm, settings, appMap, apps)
+                            HomeMode.WAVE -> NiagaraHome(vm, settings, appMap, apps)
+                            HomeMode.IOS -> IosHome(vm, settings, appMap, apps)
+                        }
+                    }
                 }
             }
 
@@ -463,7 +812,8 @@ private fun LauncherRoot(
                 vm.editingWidgetId.collectAsState().value != null || vm.widgetPickerTarget.collectAsState().value != null
             BackHandler(
                 enabled = menuOpen || editorOpen || drawerOpen || searchOpen || controlCenterOpen || studioOpen ||
-                    settingsOpen || homeMenuOpen || openFolderId != null || lockedApp != null || vaultPrompt || vaultOpen
+                    settingsOpen || homeMenuOpen || openFolderId != null || lockedApp != null || vaultPrompt || vaultOpen ||
+                    workbenchOpen || edgePanelOpen || lockPageOpen
             ) { vm.onBackPressed() }
 
             if (settings.dynamicIslandEnabled && (mode == HomeMode.IOS || settings.dynamicIslandAllModes)) {
@@ -487,6 +837,82 @@ private fun LauncherRoot(
             if (searchOpen) SearchOverlay(vm, settings, apps, iosStyle = mode == HomeMode.IOS)
             if (vaultOpen) HiddenAppsOverlay(vm, settings, apps)
             FolderOverlay(vm, settings, appMap, iosStyle = mode == HomeMode.IOS)
+            EdgePanelOverlay(
+                config = settings.edgePanel,
+                open = edgePanelOpen,
+                onOpenChange = { vm.setEdgePanelOpen(it) },
+                apps = apps,
+                appMap = appMap,
+                todoItems = settings.todoItems,
+                onUpdateConfig = { cfg -> vm.updateSettings { it.copy(edgePanel = cfg) } },
+                onLaunchApp = { vm.launchApp(it) },
+                onLoadShortcuts = { vm.loadShortcuts(it) },
+                onStartShortcut = { vm.startShortcut(it) },
+                onAddTodo = { vm.addTodo(it) },
+                onToggleTodo = { vm.toggleTodo(it) },
+                onDeleteTodo = { vm.deleteTodo(it) },
+                onSearchContacts = { vm.searchContacts(it) },
+                onRequestPermission = { perm ->
+                    val kind = if (perm == Manifest.permission.READ_CONTACTS) "contacts" else perm
+                    vm.requestPermission(kind)
+                },
+                onOpenEdgeSettings = {
+                    vm.setEdgePanelOpen(false)
+                    vm.openSettingsTab(3)
+                }
+            )
+            AnimatedVisibility(
+                visible = workbenchOpen,
+                enter = if (motion.reduceMotion) fadeIn(tween(1)) else fadeIn(tween(200)) + slideInVertically(motion.spatialSpring()) { it / 6 },
+                exit = if (motion.reduceMotion) fadeOut(tween(1)) else fadeOut(tween(160)) + slideOutVertically { it / 8 }
+            ) {
+                val recentWorkbenchSets = remember(settings.recentWorkbenchSetIds, settings.workbenchSets) {
+                    settings.recentWorkbenchSetIds.mapNotNull { id -> settings.workbenchSets.firstOrNull { it.id == id } }
+                }
+                WorkbenchScreen(
+                    apps = apps,
+                    appMap = appMap,
+                    activeSet = workbenchDraft,
+                    savedSets = settings.workbenchSets,
+                    recentSets = recentWorkbenchSets,
+                    guideShown = settings.workbenchGuideShown,
+                    onUpdateDraft = { vm.updateWorkbenchDraft(it) },
+                    onSaveSet = { name, set -> vm.saveWorkbenchSet(name, set) },
+                    onRenameSet = { id, name -> vm.renameWorkbenchSet(id, name) },
+                    onDeleteSet = { vm.deleteWorkbenchSet(it) },
+                    onLoadSet = { vm.loadWorkbenchSet(it) },
+                    onPinSetToHome = { vm.pinWorkbenchSetToHome(it) },
+                    onMarkSetLaunched = { vm.markWorkbenchSetLaunched(it) },
+                    onMarkGuideShown = { vm.updateSettings { it.copy(workbenchGuideShown = true) } },
+                    onShowMessage = { vm.showToast(it) },
+                    onClose = { vm.setWorkbenchOpen(false) }
+                )
+            }
+            AnimatedVisibility(
+                visible = lockPageOpen,
+                enter = if (motion.reduceMotion) fadeIn(tween(1)) else fadeIn(tween(200)) + slideInVertically(motion.spatialSpring()) { -it / 5 },
+                exit = if (motion.reduceMotion) fadeOut(tween(1)) else fadeOut(tween(160)) + slideOutVertically { -it / 5 }
+            ) {
+                val lockedPackages = remember(apps, settings.appOverrides) {
+                    buildSet {
+                        apps.forEach { if (it.isLocked || it.isHidden) add(it.packageName) }
+                        settings.appOverrides.values.forEach { ov ->
+                            if (ov.isLocked || ov.isHidden) add(ov.key.substringBefore("/"))
+                        }
+                    }
+                }
+                LauncherLockPage(
+                    look = settings.look,
+                    telemetry = telemetry,
+                    notifications = notifications,
+                    media = mediaState,
+                    onChangeStyle = { style -> vm.updateSettings { it.copy(look = it.look.copy(lockClockStyle = style)) } },
+                    onChangePhoto = { uri -> vm.updateSettings { it.copy(look = it.look.copy(lockPhotoUri = uri)) } },
+                    onDismiss = { vm.setLockPageOpen(false) },
+                    hideNotificationPreviews = settings.hideNotificationPreviews,
+                    lockedPackages = lockedPackages
+                )
+            }
             if (homeMenuOpen) HomeMenuSheet(vm, settings)
             if (controlCenterOpen && settings.controlCenterEnabled) ControlCenterSheet(vm, settings)
             if (settingsOpen) SuperSettingsScreen(vm, settings)

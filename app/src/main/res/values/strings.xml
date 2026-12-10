@@ -3,4 +3,5 @@
     <string name="notification_service_label">OmniHome Live Badges &amp; Dynamic Island</string>
     <string name="accessibility_service_label">OmniHome Gesture &amp; Lock Actions</string>
     <string name="accessibility_service_desc">Enables double-tap screen lock, screenshot, recent apps, and notification shade gestures for OmniHome Launcher.</string>
+    <string name="live_wallpaper_desc">Smooth animated Aurora Waves with home screen parallax.</string>
 </resources>

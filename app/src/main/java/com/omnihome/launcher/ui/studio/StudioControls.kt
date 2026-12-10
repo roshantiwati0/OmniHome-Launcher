@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +44,8 @@ import com.omnihome.launcher.data.model.LayoutSeeder
 import com.omnihome.launcher.data.model.MediaPlaybackState
 import com.omnihome.launcher.data.model.SystemTelemetry
 import com.omnihome.launcher.data.model.WidgyLayer
+import com.omnihome.launcher.data.model.WidgyLayerType
+import com.omnihome.launcher.data.model.WidgyShape
 import com.omnihome.launcher.data.model.WidgyWidgetConfig
 import com.omnihome.launcher.ui.components.ClickRow
 import com.omnihome.launcher.ui.components.SwatchColors
@@ -64,6 +67,10 @@ class WidgyEditorState(initial: WidgyWidgetConfig) {
     /** True while the dark look is the one being edited. */
     var editDark by mutableStateOf(false)
     var snap by mutableStateOf(true)
+    var zoom by mutableFloatStateOf(1f)
+    var showGrid by mutableStateOf(false)
+    var panMode by mutableStateOf(false)
+    var copiedStyle by mutableStateOf<WidgyLayer?>(null)
 
     var undoStack by mutableStateOf<List<WidgyWidgetConfig>>(emptyList())
         private set
@@ -176,6 +183,78 @@ class WidgyEditorState(initial: WidgyWidgetConfig) {
         lastKey = null
         if (draft.darkVariant == null) editDark = false
     }
+
+    fun copyLayerStyle(layer: WidgyLayer) {
+        copiedStyle = layer
+    }
+
+    fun pasteLayerStyle(ids: Set<String>) {
+        val src = copiedStyle ?: return
+        editLayers(ids) { target -> target.withPastedStyle(src) }
+    }
+}
+
+private fun WidgyLayer.withPastedStyle(src: WidgyLayer): WidgyLayer {
+    var next = copy(
+        colorHex = src.colorHex,
+        accentHex = src.accentHex,
+        gradientEndHex = src.gradientEndHex,
+        gradientAngle = src.gradientAngle,
+        cornerRadiusDp = src.cornerRadiusDp,
+        opacity = src.opacity,
+        strokeWidthDp = src.strokeWidthDp,
+        strokeHex = src.strokeHex,
+        shadowRadiusDp = src.shadowRadiusDp,
+        shadowHex = src.shadowHex,
+        shadowDxDp = src.shadowDxDp,
+        shadowDyDp = src.shadowDyDp,
+        blend = src.blend,
+        blurDp = src.blurDp
+    )
+    if (type == WidgyLayerType.TEXT && src.type == WidgyLayerType.TEXT) {
+        next = next.copy(
+            fontSizeSp = src.fontSizeSp,
+            font = src.font,
+            bold = src.bold,
+            fontWeight = src.fontWeight,
+            italic = src.italic,
+            underline = src.underline,
+            letterSpacingSp = src.letterSpacingSp,
+            lineSpacing = src.lineSpacing,
+            textAlign = src.textAlign,
+            textCase = src.textCase,
+            maxLines = src.maxLines,
+            autoShrink = src.autoShrink
+        )
+    }
+    if (type == WidgyLayerType.PHOTO) {
+        next = next.copy(
+            imageFilter = src.imageFilter,
+            shape = if (src.shape != WidgyShape.LINE) src.shape else next.shape
+        )
+    }
+    if (type == WidgyLayerType.RING_PROGRESS || type == WidgyLayerType.ARC_PROGRESS || type == WidgyLayerType.BAR_PROGRESS) {
+        next = next.copy(
+            trackHex = src.trackHex,
+            thickness = src.thickness,
+            roundCaps = src.roundCaps,
+            showValue = src.showValue,
+            arcStart = src.arcStart,
+            arcSweep = src.arcSweep
+        )
+    }
+    if (type == WidgyLayerType.BAR_CHART) {
+        next = next.copy(chartStyle = src.chartStyle)
+    }
+    if (type == WidgyLayerType.ANALOG_CLOCK) {
+        next = next.copy(
+            trackHex = src.trackHex,
+            clockFace = src.clockFace,
+            clockTicks = src.clockTicks,
+            clockSeconds = src.clockSeconds
+        )
+    }
+    return next
 }
 
 // ------------------------------------------------------------------ small pieces

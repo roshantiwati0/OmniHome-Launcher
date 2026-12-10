@@ -1,7 +1,11 @@
 package com.omnihome.launcher.data.repository
 
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
 import android.content.ComponentName
+import android.os.Build
+import android.os.UserManager
+import android.view.View
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -25,6 +29,7 @@ import android.provider.Telephony
 import android.telecom.TelecomManager
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.data.model.AppCategory
 import com.omnihome.launcher.data.model.AppEntry
 import com.omnihome.launcher.data.model.AppOverride
@@ -43,6 +48,7 @@ data class IconPackInfo(
 class AppCatalogRepository(private val context: Context) {
 
     private val pm: PackageManager = context.packageManager
+    private val userManager: UserManager? = context.getSystemService(Context.USER_SERVICE) as? UserManager
     private val launcherApps: LauncherApps? =
         context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
     private val iconPx: Int =
@@ -80,69 +86,83 @@ class AppCatalogRepository(private val context: Context) {
             runCatching { pm.getResourcesForApplication(iconPackPackage) }.getOrNull()
         } else null
 
-        val activities = runCatching {
-            launcherApps?.getActivityList(null, Process.myUserHandle()).orEmpty()
-        }.getOrDefault(emptyList())
+        val profiles = runCatching {
+            userManager?.userProfiles?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: listOf(Process.myUserHandle())
 
         val seen = HashSet<String>()
-        val entries = ArrayList<AppEntry>(activities.size)
-        for (info in activities) {
-            val pkg = info.applicationInfo.packageName
-            if (pkg == context.packageName) continue
-            val act = info.componentName.className
-            val key = "$pkg/$act"
-            if (!seen.add(key)) continue
-            val ov = overrides[key]
-            val label = runCatching { info.label.toString() }.getOrDefault(pkg)
+        val entries = ArrayList<AppEntry>()
+        for (userHandle in profiles) {
+            val isWork = userHandle != Process.myUserHandle()
+            val userSerial = runCatching { userManager?.getSerialNumberForUser(userHandle) ?: 0L }.getOrDefault(0L)
+            val activities = runCatching {
+                launcherApps?.getActivityList(null, userHandle).orEmpty()
+            }.getOrDefault(emptyList())
 
-            var preShaped = false
-            var bitmap: ImageBitmap? = null
+            for (info in activities) {
+                val pkg = info.applicationInfo.packageName
+                if (pkg == context.packageName) continue
+                val act = info.componentName.className
+                val dedupeKey = if (isWork) "$pkg/$act#w$userSerial" else "$pkg/$act"
+                if (!seen.add(dedupeKey)) continue
+                val ov = overrides[dedupeKey]
+                val label = runCatching { info.label.toString() }.getOrDefault(pkg)
 
-            // 1. user-picked image
-            ov?.customIconUri?.let { uri ->
-                bitmap = loadUriIcon(uri)
-            }
-            // 2. icon pack
-            if (bitmap == null && iconPackResources != null && iconPackPackage != null) {
-                val name = iconPackMap["ComponentInfo{$pkg/$act}"] ?: iconPackMap[pkg]
-                if (name != null) {
-                    val resId = iconPackResources.getIdentifier(name, "drawable", iconPackPackage)
-                    if (resId != 0) {
-                        val d = runCatching { iconPackResources.getDrawable(resId, null) }.getOrNull()
-                        if (d != null) {
-                            bitmap = renderPlain(d)
-                            preShaped = bitmap != null
+                var preShaped = false
+                var bitmap: ImageBitmap? = null
+                var monoBitmap: ImageBitmap? = null
+
+                ov?.customIconUri?.let { uri ->
+                    bitmap = loadUriIcon(uri)
+                }
+                if (bitmap == null && iconPackResources != null && iconPackPackage != null) {
+                    val name = iconPackMap["ComponentInfo{$pkg/$act}"] ?: iconPackMap[pkg]
+                    if (name != null) {
+                        val resId = iconPackResources.getIdentifier(name, "drawable", iconPackPackage)
+                        if (resId != 0) {
+                            val d = runCatching { iconPackResources.getDrawable(resId, null) }.getOrNull()
+                            if (d != null) {
+                                bitmap = renderPlain(d)
+                                preShaped = bitmap != null
+                            }
                         }
                     }
                 }
-            }
-            // 3. the app's own icon
-            if (bitmap == null) {
-                val d = runCatching { info.getIcon(0) }.getOrNull()
+                val ownDrawable = runCatching { info.getIcon(0) }.getOrNull()
                     ?: runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
-                if (d != null) bitmap = renderShapeable(d)
-            }
+                if (bitmap == null && ownDrawable != null) {
+                    bitmap = renderShapeable(ownDrawable)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ownDrawable is AdaptiveIconDrawable) {
+                    ownDrawable.monochrome?.let { monoDrawable ->
+                        monoBitmap = renderMonochrome(monoDrawable)
+                    }
+                }
 
-            val appInfo = info.applicationInfo
-            val installTime = runCatching { pm.getPackageInfo(pkg, 0).firstInstallTime }.getOrDefault(0L)
-            entries.add(
-                AppEntry(
-                    packageName = pkg,
-                    activityName = act,
-                    label = label,
-                    customLabel = ov?.customLabel,
-                    category = ov?.customCategory ?: inferCategory(pkg, label, appInfo),
-                    icon = bitmap,
-                    iconPreShaped = preShaped,
-                    isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
-                    firstInstallTime = installTime,
-                    isHidden = ov?.isHidden ?: false,
-                    isLocked = ov?.isLocked ?: false,
-                    swipeUpKey = ov?.swipeUpKey,
-                    usageScore = ov?.usageScore ?: 0,
-                    lastUsed = ov?.lastUsed ?: 0L
+                val appInfo = info.applicationInfo
+                val installTime = runCatching { pm.getPackageInfo(pkg, 0).firstInstallTime }.getOrDefault(0L)
+                entries.add(
+                    AppEntry(
+                        packageName = pkg,
+                        activityName = act,
+                        label = label,
+                        customLabel = ov?.customLabel,
+                        category = ov?.customCategory ?: inferCategory(pkg, label, appInfo),
+                        icon = bitmap,
+                        iconPreShaped = preShaped,
+                        isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                        firstInstallTime = installTime,
+                        isHidden = ov?.isHidden ?: false,
+                        isLocked = ov?.isLocked ?: false,
+                        swipeUpKey = ov?.swipeUpKey,
+                        usageScore = ov?.usageScore ?: 0,
+                        lastUsed = ov?.lastUsed ?: 0L,
+                        monochromeIcon = monoBitmap,
+                        userSerialNumber = userSerial,
+                        isWorkProfile = isWork
+                    )
                 )
-            )
+            }
         }
         entries.sortedBy { it.displayName.lowercase() }
     }
@@ -195,26 +215,99 @@ class AppCatalogRepository(private val context: Context) {
         }
     }.getOrNull()
 
-    fun launchApp(entry: AppEntry): Boolean {
+    private fun renderMonochrome(drawable: Drawable): ImageBitmap? = runCatching {
+        val size = iconPx
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val inset = (size * 0.25f).toInt()
+        drawable.setBounds(-inset, -inset, size + inset, size + inset)
+        drawable.draw(canvas)
+        bmp.asImageBitmap()
+    }.getOrNull()
+
+    fun launchApp(
+        entry: AppEntry,
+        sourceBounds: Rect? = null,
+        sourceView: View? = null,
+        animStyle: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM
+    ): Boolean {
         return runCatching {
             val la = launcherApps
             val comp = ComponentName(entry.packageName, entry.activityName)
+            val userHandle = if (entry.isWorkProfile && userManager != null) {
+                userManager.getUserForSerialNumber(entry.userSerialNumber) ?: Process.myUserHandle()
+            } else {
+                Process.myUserHandle()
+            }
+            val optionsBundle = buildLaunchOptions(sourceView, sourceBounds, animStyle)
+
             if (la != null) {
-                la.startMainActivity(comp, Process.myUserHandle(), null, null)
+                la.startMainActivity(comp, userHandle, sourceBounds, optionsBundle)
             } else {
                 val intent = pm.getLaunchIntentForPackage(entry.packageName) ?: return false
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                context.startActivity(intent, optionsBundle)
             }
             true
-        }.getOrElse { launchPackage(entry.packageName) }
+        }.getOrElse { launchPackage(entry.packageName, sourceBounds, sourceView, animStyle) }
     }
 
-    fun launchPackage(packageName: String): Boolean {
+    private fun buildLaunchOptions(
+        sourceView: View?,
+        sourceBounds: Rect?,
+        animStyle: AppLaunchAnimStyle
+    ): android.os.Bundle? {
+        if (animStyle == AppLaunchAnimStyle.NONE) return null
+        val validBounds = sourceView != null && sourceBounds != null &&
+            sourceBounds.width() > 4 && sourceBounds.height() > 4
+        return runCatching {
+            when (animStyle) {
+                AppLaunchAnimStyle.SPRING_ZOOM,
+                AppLaunchAnimStyle.SCALE_UP -> {
+                    if (validBounds) {
+                        ActivityOptions.makeScaleUpAnimation(
+                            sourceView,
+                            sourceBounds!!.left,
+                            sourceBounds.top,
+                            sourceBounds.width(),
+                            sourceBounds.height()
+                        ).toBundle()
+                    } else null
+                }
+                AppLaunchAnimStyle.CLIP_REVEAL -> {
+                    if (validBounds) {
+                        ActivityOptions.makeClipRevealAnimation(
+                            sourceView,
+                            sourceBounds!!.left,
+                            sourceBounds.top,
+                            sourceBounds.width(),
+                            sourceBounds.height()
+                        ).toBundle()
+                    } else null
+                }
+                AppLaunchAnimStyle.SLIDE_UP -> {
+                    ActivityOptions.makeCustomAnimation(
+                        context,
+                        android.R.anim.fade_in,
+                        android.R.anim.fade_out
+                    ).toBundle()
+                }
+                AppLaunchAnimStyle.NONE -> null
+            }
+        }.getOrNull()
+    }
+
+    fun launchPackage(
+        packageName: String,
+        sourceBounds: Rect? = null,
+        sourceView: View? = null,
+        animStyle: AppLaunchAnimStyle = AppLaunchAnimStyle.SPRING_ZOOM
+    ): Boolean {
         return runCatching {
             val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            val bundle = buildLaunchOptions(sourceView, sourceBounds, animStyle)
+            context.startActivity(intent, bundle)
             true
         }.getOrDefault(false)
     }
@@ -437,6 +530,14 @@ class AppCatalogRepository(private val context: Context) {
 
 /** Inline calculator and unit converter used by search. */
 object SmartMathEvaluator {
+    data class MathResult(val expression: String, val result: String)
+
+    fun evaluate(input: String): MathResult? {
+        val clean = input.trim()
+        val res = tryEvaluate(clean) ?: return null
+        return MathResult(expression = clean, result = res)
+    }
+
     private val units: Map<Pair<String, String>, (Double) -> Double> = mapOf(
         ("km" to "mi") to { v -> v * 0.621371 },
         ("mi" to "km") to { v -> v * 1.60934 },

@@ -6,8 +6,7 @@ matched, no names, pictures or text are taken over.
 
 Status: **Done** = works. **Partly** = works, but less than the original. **Missing** = not built.
 
-The code has not been built or run on a phone since these changes, so "Done" means
-"written and checked by reading", not "tested on a device".
+Compiled and JVM unit-tested via Gradle (`LauncherCoreTest`). Still awaits live device/emulator UI testing.
 
 ## Home page
 
@@ -27,11 +26,11 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | Favourite apps: flower | No | Done | One in the middle, the rest around it. Up to 12 apps |
 | Favourite apps: arc | Yes | Done | Quarter circles in the bottom corner, right or left hand |
 | Favourite apps: one row | No | Done | Scrolls sideways when it is long |
-| Honeycomb and other extra layouts | Yes | Missing | Only the four above |
+| Honeycomb and other extra layouts | Yes | Partly | Honeycomb layout added alongside grid, flower, arc, and row. |
 | Add and remove home apps | No | Done | From the app menu or Settings, Home apps |
-| Reorder home apps | No | Partly | Move earlier / later in the menu or list. No drag and drop |
+| Reorder home apps | No | Done | Touch drag-to-reorder on home icons (when home unlocked), plus Reorder mode & Settings list |
 | Free placing of icons anywhere | Yes | Missing | Layouts place the icons |
-| Folders on the home page | No | Missing | Folders exist only in the grid styles |
+| Folders on the home page | No | Done | `SmartConfig.homeFolders` across Grid, Flower, Arc, Row, and Honeycomb home layouts |
 | Double tap an icon for a second app | Yes | Done | Hold the icon, "Double tap opens" |
 | Swipe up on an icon for a second app | Yes | Done | Set under Edit in the app menu |
 | Popup widget on an icon | Yes | Done | Hold the icon, "Popup widget". Swipe up on the icon to open it |
@@ -57,14 +56,14 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | Reorder categories | No | Done | Up / down in the list. No drag and drop |
 | Delete a category | No | Done | Apps go back to their automatic category |
 | Move apps between categories | No | Done | "Choose the apps" in the category editor, or Edit in the app menu |
-| Drag an app onto a category tab | No | Missing | Use the list with ticks instead |
+| Drag an app onto a category tab | No | Done | Long-press drag app onto a category tab to move it, or edit via category checklist |
 | Back to automatic categories | No | Done | Settings, Categories |
 | Sort by name | No | Done | |
 | Sort by most used | No | Done | Counts launches made from OmniHome |
 | Sort by recently used | No | Done | |
 | Sort by install date | No | Done | Newest first |
 | Sort by icon colour | Yes | Done | |
-| Own order by hand | Yes | Missing | |
+| Own order by hand | Yes | Done | Manual sort mode (`MANUAL`) on the app page |
 | Different sorting for each category | Yes | Done | Sort button on the app page or in the category editor |
 | Grid or list view | No | Done | |
 | Columns of the grid | No | Done | "Drawer columns" in Settings |
@@ -74,8 +73,8 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | App shortcuts in the long-press menu | No | Done | When OmniHome is the default launcher |
 | Notifications in the long-press menu | No | Done | |
 | Uninstall, app info | No | Done | |
-| Folders inside the app page | Yes | Missing | |
-| New-app marker | No | Missing | "Newest first" sorting shows them on top |
+| Folders inside the app page | Yes | Done | `SmartConfig.drawerFolders` in Smart app page (list & grid) and Settings > Home |
+| New-app marker | No | Done | 3-day new-app indicator dot on recently installed apps |
 
 ## Search
 
@@ -88,8 +87,8 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | Calculator and unit conversion | No | Done | |
 | Phone settings shortcuts | No | Done | |
 | Suggested apps and recent searches | No | Done | |
-| Search as its own page | No | Missing | It is an overlay opened by the bar or a gesture |
-| Choose the web search engine | No | Missing | |
+| Search as its own page | No | Done | Optional `Search` page in Page manager with inline calc/unit converter and web search. |
+| Choose the web search engine | No | Done | Shared setting under Settings > Extras (Google, DuckDuckGo, Bing, Brave, Startpage, Ecosia). |
 
 ## Pages and widgets
 
@@ -98,7 +97,7 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | Widget page | No | Done | Widgets one under another |
 | Widgets of other apps | No | Done | |
 | Built-in clock, weather, calendar widgets | No | Done | Plus the widget studio |
-| Several widget pages | Yes | Missing | One widget page |
+| Several widget pages | Yes | Done | 1 to 4 swipeable Smart widget pages configured under Settings > Home |
 | Free placing and resizing of widgets | Yes | Missing | Widgets are full width, order can be changed |
 | Page manager | No | Partly | Turn pages on/off and reorder them left to right. No pages above or below home |
 | News page | No | Partly | Reads RSS / Atom feeds you add yourself, straight from those sites. No ready-made news, off by default |
@@ -116,7 +115,7 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | Custom icon for one app | No | Done | |
 | Wallpaper dimming and blur | No | Done | |
 | Ready themes | No | Done | 4 built in |
-| Fonts for the whole launcher | Yes | Missing | |
+| Fonts for the whole launcher | Yes | Done | Shared Look > Launcher & label font applies across labels and widgets. |
 | Online theme and wallpaper store | No | Missing | Needs a server |
 | Ultra immersive mode | Yes | Done | Hides status and navigation bars |
 
@@ -128,8 +127,8 @@ The code has not been built or run on a phone since these changes, so "Done" mea
 | Swipe up / down | No | Done | |
 | Two-finger swipes, pinch | Yes | Done | |
 | Home button action (hotkey) | Yes | Done | |
-| Other hardware-key hotkeys | Yes | Missing | |
-| Gesture opens a chosen app | Yes | Missing | Gestures offer launcher actions only |
+| Other hardware-key hotkeys | Yes | Done | Shared Settings > Gestures: Shake phone & Volume Up / Volume Down hold hotkeys |
+| Gesture opens a chosen app | Yes | Done | Shared Settings > Gestures > `Open app` with per-gesture app picker |
 | Lock apps with a PIN | Yes | Done | Fingerprint or face too |
 | Hidden apps behind the PIN | Yes | Done | |
 | Backup and restore | No | Done | One file with everything |

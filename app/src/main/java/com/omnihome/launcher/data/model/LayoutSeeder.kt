@@ -177,6 +177,7 @@ object LayoutSeeder {
                     }
                     GridItemType.FOLDER -> if (item.ref in emptyFolderIds) null else item
                     GridItemType.WIDGET -> item
+                    GridItemType.WORKBENCH_SET -> if (settings.workbenchSets.none { it.id == item.ref }) null else item
                 }
             }
             return layout.copy(items = items)

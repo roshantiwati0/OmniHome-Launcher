@@ -68,5 +68,7 @@ data class IosOptions(
     val assistiveIdleOpacity: Float = 0.5f,
     val assistiveSizeDp: Int = 50,
     val assistivePosX: Float = 0.94f,
-    val assistivePosY: Float = 0.58f
+    val assistivePosY: Float = 0.58f,
+    val pageEffect: NovaScrollEffect = NovaScrollEffect.NONE,
+    val iosStatusBar: Boolean = false
 )

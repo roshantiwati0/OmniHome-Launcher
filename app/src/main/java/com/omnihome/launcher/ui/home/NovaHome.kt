@@ -132,7 +132,8 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
             leadingPages = 0,
             trailingPages = 0,
             iosStyle = false,
-            topReserve = if (nova.searchBar) 66.dp else 6.dp,
+            topReserve = if (nova.searchBar && !nova.searchBarBottom) 66.dp else 6.dp,
+            bottomReserve = if (nova.searchBar && nova.searchBarBottom) 58.dp else 0.dp,
             onEmptyLongPress = { vm.setHomeMenuOpen(true) },
             onSwipeUp = { item ->
                 val app = if (item != null && item.type == GridItemType.APP) appMap[item.ref] else null
@@ -145,7 +146,7 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
                 }
             },
             onSwipeDown = { x, y ->
-                if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner)
+                if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner, "swipeDownRightCorner")
                 else runGesture("swipeDown")
             },
             indicator = { current, count -> NovaIndicator(nova.pageIndicator, current, count) },
@@ -174,13 +175,18 @@ fun NovaHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<String, 
             }
         )
         if (nova.searchBar && ui.dragItem == null) {
-            NovaSearchBar(
-                nova, vm, context,
+            val sbMod = if (nova.searchBarBottom) {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
+            } else {
                 Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(start = 14.dp, end = 14.dp, top = 8.dp)
-            )
+            }
+            NovaSearchBar(nova, vm, context, sbMod)
         }
         DesktopItemMenu(HomeMode.GRID, ui, layout, settings, vm)
         WidgetResizeBar(

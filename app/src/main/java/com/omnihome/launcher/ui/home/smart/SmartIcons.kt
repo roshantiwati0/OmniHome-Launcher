@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -39,9 +40,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.omnihome.launcher.data.model.AppCategory
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.HomeFolder
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.ui.components.AppIconTile
 import com.omnihome.launcher.ui.components.BoundsHolder
+import com.omnihome.launcher.ui.components.FolderIconTile
 import com.omnihome.launcher.ui.home.categoryIcon
 import kotlin.math.PI
 import kotlin.math.abs
@@ -89,24 +92,64 @@ fun smartCategoryIcon(category: SmartCategory): ImageVector {
 }
 
 /**
- * Touches of one home icon: tap, double tap, swipe up and long press.
+ * Touches of one home icon: tap, double tap, swipe up, long press, and optional reorder drag.
  * A tap waits for a second one only when [wantsDoubleTap] says the icon has a double tap action.
  */
 private suspend fun PointerInputScope.detectIconGestures(
     wantsDoubleTap: () -> Boolean,
     wantsSwipeUp: () -> Boolean,
+    canReorderDrag: () -> Boolean,
+    reorderImmediate: () -> Boolean,
     onPressed: (Boolean) -> Unit,
     onTap: () -> Unit,
     onDoubleTap: () -> Unit,
     onSwipeUp: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onReorderDragStart: (Offset) -> Unit,
+    onReorderDragMove: (Offset) -> Unit,
+    onReorderDragEnd: () -> Unit,
+    onReorderDragCancel: () -> Unit
 ) {
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
         onPressed(true)
+        var draggingStarted = false
+        var dragCompleted = false
         try {
             val slop = viewConfiguration.touchSlop
+            if (reorderImmediate() && canReorderDrag()) {
+                var tapped = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        if (draggingStarted) {
+                            dragCompleted = true
+                            onReorderDragEnd()
+                        } else {
+                            tapped = true
+                        }
+                        break
+                    }
+                    if (!draggingStarted) {
+                        if ((change.position - down.position).getDistance() > slop) {
+                            change.consume()
+                            onPressed(false)
+                            draggingStarted = true
+                            onReorderDragStart(down.position)
+                            onReorderDragMove(change.position)
+                        }
+                    } else {
+                        change.consume()
+                        onReorderDragMove(change.position)
+                    }
+                }
+                if (tapped) onTap()
+                return@awaitEachGesture
+            }
+
             var tapped = false
             var swiping = false
             val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -133,11 +176,31 @@ private suspend fun PointerInputScope.detectIconGestures(
             when {
                 ended == null -> {
                     onLongPress()
-                    // the finger is still down: keep its moves away from the page behind
+                    // the finger is still down: keep its moves away from the page behind,
+                    // and if the user slides past touchSlop while reordering is enabled, begin dragging
                     while (true) {
                         val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
                         event.changes.forEach { it.consume() }
-                        if (event.changes.none { it.pressed }) break
+                        if (event.changes.none { it.pressed }) {
+                            if (draggingStarted) {
+                                dragCompleted = true
+                                onReorderDragEnd()
+                            }
+                            break
+                        }
+                        if (canReorderDrag() && change != null) {
+                            if (!draggingStarted) {
+                                if ((change.position - down.position).getDistance() > slop) {
+                                    draggingStarted = true
+                                    onPressed(false)
+                                    onReorderDragStart(down.position)
+                                    onReorderDragMove(change.position)
+                                }
+                            } else {
+                                onReorderDragMove(change.position)
+                            }
+                        }
                     }
                 }
                 swiping -> {
@@ -171,6 +234,9 @@ private suspend fun PointerInputScope.detectIconGestures(
             }
         } finally {
             onPressed(false)
+            if (draggingStarted && !dragCompleted) {
+                onReorderDragCancel()
+            }
         }
     }
 }
@@ -186,7 +252,13 @@ fun SmartIcon(
     onDoubleTap: (() -> Unit)?,
     onSwipeUp: (() -> Unit)?,
     onLongPress: (Rect) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    canReorderDrag: Boolean = false,
+    reorderImmediate: Boolean = false,
+    onReorderDragStart: ((Offset) -> Unit)? = null,
+    onReorderDragMove: ((Offset) -> Unit)? = null,
+    onReorderDragEnd: (() -> Unit)? = null,
+    onReorderDragCancel: (() -> Unit)? = null
 ) {
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "smartPress")
@@ -196,6 +268,12 @@ fun SmartIcon(
     val doubleTap by rememberUpdatedState(onDoubleTap)
     val swipeUp by rememberUpdatedState(onSwipeUp)
     val longPress by rememberUpdatedState(onLongPress)
+    val reorderAllowed by rememberUpdatedState(canReorderDrag)
+    val reorderInstant by rememberUpdatedState(reorderImmediate)
+    val dragStart by rememberUpdatedState(onReorderDragStart)
+    val dragMove by rememberUpdatedState(onReorderDragMove)
+    val dragEnd by rememberUpdatedState(onReorderDragEnd)
+    val dragCancel by rememberUpdatedState(onReorderDragCancel)
     AppIconTile(
         app = app,
         settings = settings,
@@ -211,6 +289,8 @@ fun SmartIcon(
                 detectIconGestures(
                     wantsDoubleTap = { doubleTap != null },
                     wantsSwipeUp = { swipeUp != null },
+                    canReorderDrag = { reorderAllowed },
+                    reorderImmediate = { reorderInstant },
                     onPressed = { pressed = it },
                     onTap = { tap() },
                     onDoubleTap = { doubleTap?.invoke() },
@@ -218,15 +298,75 @@ fun SmartIcon(
                     onLongPress = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         longPress(bounds.rect)
-                    }
+                    },
+                    onReorderDragStart = { off ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        dragStart?.invoke(off)
+                    },
+                    onReorderDragMove = { pos -> dragMove?.invoke(pos) },
+                    onReorderDragEnd = { dragEnd?.invoke() },
+                    onReorderDragCancel = { dragCancel?.invoke() }
+                )
+            }
+    )
+}
+
+/** A folder tile on the Smart home page supporting tap to open and long-press menu. */
+@Composable
+fun SmartFolderIcon(
+    folder: HomeFolder,
+    appMap: Map<String, AppEntry>,
+    settings: LauncherSettings,
+    iconSize: Dp,
+    showLabel: Boolean,
+    onTap: () -> Unit,
+    onLongPress: (Rect) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "smartFolderPress")
+    val haptics = LocalHapticFeedback.current
+    val bounds = remember { BoundsHolder() }
+    val tap by rememberUpdatedState(onTap)
+    val longPress by rememberUpdatedState(onLongPress)
+    FolderIconTile(
+        folder = folder,
+        appMap = appMap,
+        settings = settings,
+        iconSize = iconSize,
+        showLabel = showLabel,
+        modifier = modifier
+            .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .pointerInput(Unit) {
+                detectIconGestures(
+                    wantsDoubleTap = { false },
+                    wantsSwipeUp = { false },
+                    canReorderDrag = { false },
+                    reorderImmediate = { false },
+                    onPressed = { pressed = it },
+                    onTap = { tap() },
+                    onDoubleTap = {},
+                    onSwipeUp = {},
+                    onLongPress = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longPress(bounds.rect)
+                    },
+                    onReorderDragStart = {},
+                    onReorderDragMove = {},
+                    onReorderDragEnd = {},
+                    onReorderDragCancel = {}
                 )
             }
     )
 }
 
 /**
- * The favourite apps of the home page in the chosen arrangement.
- * [icon] draws one app at the given size, with or without its name.
+ * The favourite apps and folders of the home page in the chosen arrangement.
+ * [icon] draws one item at the given size, with or without its name.
  */
 @Composable
 fun SmartFavourites(
@@ -237,22 +377,47 @@ fun SmartFavourites(
     modifier: Modifier = Modifier,
     icon: @Composable (app: AppEntry, size: Dp, label: Boolean) -> Unit
 ) {
-    if (apps.isEmpty()) return
+    SmartFavouritesItems(
+        items = apps,
+        itemKey = { it.key },
+        cfg = cfg,
+        settings = settings,
+        maxWidth = maxWidth,
+        modifier = modifier,
+        content = icon
+    )
+}
+
+/**
+ * Generic layout for Smart home favourites (apps and home folders) in the chosen arrangement.
+ */
+@Composable
+fun <T> SmartFavouritesItems(
+    items: List<T>,
+    itemKey: (T) -> Any,
+    cfg: SmartConfig,
+    settings: LauncherSettings,
+    maxWidth: Dp,
+    modifier: Modifier = Modifier,
+    rowScrollEnabled: Boolean = true,
+    content: @Composable (item: T, size: Dp, label: Boolean) -> Unit
+) {
+    if (items.isEmpty()) return
     val base = 58.dp * (settings.iconSizePercent / 100f)
     when (cfg.homeLayout) {
         SmartHomeLayout.GRID -> {
             val cols = cfg.homeColumns.coerceIn(3, 6)
             val size = minOf(base, maxWidth / cols - 10.dp)
             Column(modifier.fillMaxWidth()) {
-                apps.chunked(cols).forEach { row ->
+                items.chunked(cols).forEach { row ->
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 9.dp)
                     ) {
-                        row.forEach { app ->
-                            key(app.key) {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { icon(app, size, cfg.homeLabels) }
+                        row.forEach { item ->
+                            key(itemKey(item)) {
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { content(item, size, cfg.homeLabels) }
                             }
                         }
                         repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
@@ -266,18 +431,18 @@ fun SmartFavourites(
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                 modifier = modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState(), enabled = rowScrollEnabled)
                     .padding(vertical = 9.dp)
             ) {
-                apps.forEach { app -> key(app.key) { icon(app, base, cfg.homeLabels) } }
+                items.forEach { item -> key(itemKey(item)) { content(item, base, cfg.homeLabels) } }
             }
         }
 
         SmartHomeLayout.FLOWER -> {
-            val ring1 = apps.drop(1).take(6)
-            val ring2 = apps.drop(7)
+            val ring1 = items.drop(1).take(6)
+            val ring2 = items.drop(7)
             val factor = when {
-                apps.size <= 1 -> 1f
+                items.size <= 1 -> 1f
                 ring2.isEmpty() -> 3.4f
                 else -> 5.5f
             }
@@ -289,19 +454,19 @@ fun SmartFavourites(
                     .fillMaxWidth()
                     .height(pitch * factor)
             ) {
-                key(apps[0].key) { icon(apps[0], size, false) }
-                ring1.forEachIndexed { i, app ->
+                key(itemKey(items[0])) { content(items[0], size, false) }
+                ring1.forEachIndexed { i, item ->
                     val angle = (-90.0 + i * 360.0 / ring1.size) * PI / 180.0
                     val r = pitch * 1.18f
-                    key(app.key) {
-                        Box(Modifier.offset(x = r * cos(angle).toFloat(), y = r * sin(angle).toFloat())) { icon(app, size, false) }
+                    key(itemKey(item)) {
+                        Box(Modifier.offset(x = r * cos(angle).toFloat(), y = r * sin(angle).toFloat())) { content(item, size, false) }
                     }
                 }
-                ring2.forEachIndexed { i, app ->
+                ring2.forEachIndexed { i, item ->
                     val angle = (-75.0 + i * 360.0 / maxOf(ring2.size, 6)) * PI / 180.0
                     val r = pitch * 2.22f
-                    key(app.key) {
-                        Box(Modifier.offset(x = r * cos(angle).toFloat(), y = r * sin(angle).toFloat())) { icon(app, size, false) }
+                    key(itemKey(item)) {
+                        Box(Modifier.offset(x = r * cos(angle).toFloat(), y = r * sin(angle).toFloat())) { content(item, size, false) }
                     }
                 }
             }
@@ -310,8 +475,8 @@ fun SmartFavourites(
         SmartHomeLayout.ARC -> {
             // quarter circles around the bottom corner your thumb rests in
             val radii = listOf(1.55f, 2.7f, 3.85f, 5.0f)
-            val arcs = ArrayList<List<AppEntry>>()
-            var rest = apps
+            val arcs = ArrayList<List<T>>()
+            var rest = items
             for (r in radii) {
                 if (rest.isEmpty()) break
                 val capacity = (PI / 2 * r).toInt() + 1
@@ -329,17 +494,46 @@ fun SmartFavourites(
             ) {
                 arcs.forEachIndexed { k, list ->
                     val r = pitch * radii[k]
-                    list.forEachIndexed { i, app ->
+                    list.forEachIndexed { i, item ->
                         val deg = if (list.size == 1) 45.0 else 90.0 * i / (list.size - 1)
                         val angle = deg * PI / 180.0
                         val dx = r * cos(angle).toFloat()
                         val dy = r * sin(angle).toFloat()
-                        key(app.key) {
+                        key(itemKey(item)) {
                             Box(
                                 Modifier
                                     .align(if (right) Alignment.BottomEnd else Alignment.BottomStart)
                                     .offset(x = if (right) -dx else dx, y = -dy)
-                            ) { icon(app, size, false) }
+                            ) { content(item, size, false) }
+                        }
+                    }
+                }
+            }
+        }
+
+        SmartHomeLayout.HONEYCOMB -> {
+            val cols = cfg.homeColumns.coerceIn(3, 5)
+            val pitch = minOf(base + 12.dp, maxWidth / (cols + 0.6f))
+            val iconSz = (pitch - 10.dp).coerceAtLeast(36.dp)
+            val rowsList = items.chunked(cols)
+            val totalH = pitch * (0.86f * (rowsList.size - 1).coerceAtLeast(0) + 1.15f)
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(totalH)
+            ) {
+                rowsList.forEachIndexed { rIdx, rowItems ->
+                    val stagger = if (rIdx % 2 == 1) pitch * 0.5f else 0.dp
+                    val rowW = pitch * rowItems.size
+                    val startX = ((maxWidth - rowW - (if (rIdx % 2 == 1) pitch * 0.5f else 0.dp)) / 2f).coerceAtLeast(0.dp) + stagger
+                    val yOff = pitch * 0.86f * rIdx
+                    rowItems.forEachIndexed { cIdx, item ->
+                        key(itemKey(item)) {
+                            Box(
+                                modifier = Modifier.offset(x = startX + pitch * cIdx, y = yOff)
+                            ) {
+                                content(item, iconSz, cfg.homeLabels)
+                            }
                         }
                     }
                 }

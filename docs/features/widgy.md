@@ -3,7 +3,7 @@
 What a full layer-based widget designer offers, and where OmniHome's widget studio stands.
 "Premium?" = normally a paid feature in such apps. Everything is free here.
 Status is honest: Done = works, Partly = works with limits, Missing = not built.
-Nothing here was compiled or run on a phone yet: "Done" means the code is written, it still needs the central build and a phone test.
+Compiled and JVM unit-tested via Gradle (`LauncherCoreTest`); still needs live device/emulator UI verification.
 
 ## Layer types
 
@@ -13,7 +13,7 @@ Nothing here was compiled or run on a phone yet: "Done" means the code is writte
 | Live values in text | No | Done | About 50 tags: time, date, battery, weather, calendar, steps, music, device, storage |
 | Your own date format | Yes | Done | `{df:EEE d MMM}` style tag |
 | Seconds in text / clock | No | Done | Ticks every second only when a layer needs it |
-| Maths / if-else formulas in text | Yes | Missing | No formula language |
+| Maths / if-else formulas in text | Yes | Done | `{calc: ...}`, `{if: ...?a:b}`, and `{countdown:YYYY-MM-DD}` with nested tag support |
 | Rectangle, ellipse, line | No | Done | |
 | Triangle, polygon, star | No | Done | 3 to 12 sides or points, star depth |
 | Free-drawn / custom path shape | Yes | Missing | |
@@ -25,15 +25,15 @@ Nothing here was compiled or run on a phone yet: "Done" means the code is writte
 | Ring progress | No | Done | Follows battery, steps, RAM, storage, day, hour, week, month, year, song, brightness, volume, Bluetooth battery |
 | Arc progress | No | Done | Start angle and length |
 | Bar progress | No | Done | Flat or tall (fills upward) |
-| Chart layer | Yes | Partly | Bars, line, filled line. Only weather data (next hours, daily high, daily low) |
-| Charts for steps / battery history | Yes | Missing | The app keeps no history |
+| Chart layer | Yes | Done | Bars, line, filled line across hourly/daily weather and 7-day steps history |
+| Charts for steps / battery history | Yes | Partly | 7-day steps chart (`STEPS_WEEK`) from real step history; no battery history chart |
 | Analog clock | No | Done | Face, hour marks, seconds hand, outline |
 | Tap area (invisible button) | No | Done | Dashed outline shows only in the editor |
 | Groups | No | Partly | Grouped layers move together; no group resize / rotate, no nesting |
 | Calendar event list / month grid layer | Yes | Missing | Only the next event as text |
 | Health data beyond steps | Yes | Missing | Only steps exist on the phone side |
 | Map / location layer | Yes | Missing | |
-| Countdown to a date | Yes | Missing | Only "days left this year" |
+| Countdown to a date | Yes | Done | `{countdown:YYYY-MM-DD}` live day counter tag alongside days left this year |
 
 ## Per-layer options
 
@@ -54,13 +54,13 @@ Nothing here was compiled or run on a phone yet: "Done" means the code is writte
 | Text size, alignment, letter spacing | No | Done | |
 | Upper / lower case | No | Done | |
 | More than one line, line height | No | Done | Up to 6 lines |
-| Auto-shrink text to fit | Yes | Missing | |
+| Auto-shrink text to fit | Yes | Done | `WidgyLayer.autoShrink` fits text font size within layer bounds |
 | Blend modes | Yes | Done | Multiply, screen, overlay, add, darken, lighten, difference. Needs a look on a real phone |
 | Show only when… (conditions) | Yes | Partly | 11 fixed rules (charging, battery low, music, day/night, Wi-Fi, event, weather). No free formulas |
 | Tap: launcher action / open app | No | Done | |
 | Tap: open a link | No | Done | Web, tel:, mailto: and other links |
 | Tap: play/pause, next, previous | Yes | Done | Sent to the playing music app |
-| Blur / image filters on a layer | Yes | Missing | |
+| Blur / image filters on a layer | Yes | Partly | Per-layer `blurDp` (`RenderEffect` on Android 12+, dim/scrim fallback on API 29-30) and photo `imageFilter` presets |
 
 ## Editor
 
@@ -78,9 +78,9 @@ Nothing here was compiled or run on a phone yet: "Done" means the code is writte
 | Select several layers | No | Done | Group, ungroup, hide, lock, duplicate, delete, move together |
 | Undo / redo | No | Done | 80 steps; one slider drag = one step |
 | Ask before leaving unsaved work | No | Done | Save / keep editing / discard |
-| Zoom the canvas / pixel grid | No | Missing | |
-| Copy style from one layer to another | Yes | Missing | |
-| Rulers / exact pixel number entry | No | Missing | Position is in percent via sliders |
+| Zoom the canvas / pixel grid | No | Done | `1x` / `1.5x` / `2x` canvas zoom, Pan mode / two-finger pan, and toggleable grid overlay |
+| Copy style from one layer to another | Yes | Done | Copy / Paste style on layer row, Look tab, and multi-selection |
+| Rulers / exact pixel number entry | No | Partly | Exact numeric `%` X/Y/W/H inputs alongside sliders and step buttons (% units, not px) |
 
 ## Widget
 
@@ -114,4 +114,4 @@ Nothing here was compiled or run on a phone yet: "Done" means the code is writte
 | Edits update every placed copy | No | Done | |
 | Delete a design | No | Done | Asks first; removes it from home too |
 | Lock screen / system home-screen widgets | Yes | Missing | Designs live inside OmniHome only |
-| Backup of all designs in one file | Yes | Missing | One design per code or file |
+| Backup of all designs in one file | Yes | Done | Export all designs / Import designs JSON bundle (`.json` or clipboard) in Studio |

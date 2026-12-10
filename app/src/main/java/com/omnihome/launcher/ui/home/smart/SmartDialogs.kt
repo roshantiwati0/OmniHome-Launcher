@@ -20,10 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -48,10 +54,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,18 +69,26 @@ import com.omnihome.launcher.AppMenuRequest
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.AppCategory
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.FolderStyle
+import com.omnihome.launcher.data.model.HomeFolder
 import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.data.model.LayoutSeeder
 import com.omnihome.launcher.data.model.ReadyWidgetKind
 import com.omnihome.launcher.data.model.WidgetInstance
 import com.omnihome.launcher.ui.components.AnchoredPopup
+import com.omnihome.launcher.ui.components.AppIconButton
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.AppPickerDialog
+import com.omnihome.launcher.ui.components.FolderIconImage
 import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.MenuDivider
 import com.omnihome.launcher.ui.components.MenuHeader
 import com.omnihome.launcher.ui.components.MenuRow
+import com.omnihome.launcher.ui.components.MultiAppPickerDialog
+import com.omnihome.launcher.ui.look.omniLiquidGlass
+import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
+import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import com.omnihome.launcher.ui.widgets.WidgetView
 import com.omnihome.launcher.ui.widgets.listHeight
@@ -492,6 +510,9 @@ fun SmartHomeIconMenu(
     appMap: Map<String, AppEntry>,
     appKey: String,
     anchor: Rect,
+    onCreateFolder: () -> Unit = {},
+    onAddToFolder: (String) -> Unit = {},
+    onStartReorder: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val app = appMap[appKey]
@@ -500,7 +521,7 @@ fun SmartHomeIconMenu(
         return
     }
     val cfg = settings.smart
-    // 0 menu, 1 choose the double tap app, 2 choose the popup widget
+    // 0 menu, 1 double tap app, 2 popup widget, 3 existing folder picker
     var stage by remember { mutableIntStateOf(0) }
     val doubleTarget = cfg.doubleTap[appKey]?.let { appMap[it] }
     val popup = cfg.popupWidgets[appKey]?.let { id -> settings.widgets.firstOrNull { it.id == id } }
@@ -514,6 +535,10 @@ fun SmartHomeIconMenu(
                     subtitle = "Home icon",
                     leading = { AppIconImage(app, 34.dp, iconShapeToCompose(settings.iconShape)) }
                 )
+                MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
+                    vm.openInWorkbench(appKey)
+                    onDismiss()
+                }
                 MenuRow(Icons.Rounded.TouchApp, "Double tap opens", trailing = doubleTarget?.displayName ?: "Off") { stage = 1 }
                 if (doubleTarget != null) {
                     MenuRow(Icons.Rounded.Close, "Remove double tap") {
@@ -523,6 +548,17 @@ fun SmartHomeIconMenu(
                 }
                 MenuRow(Icons.Rounded.Widgets, "Popup widget", trailing = popup?.let { smartWidgetName(it, settings) } ?: "Off") { stage = 2 }
                 MenuDivider()
+                MenuRow(Icons.Rounded.CreateNewFolder, "Create folder") {
+                    onDismiss()
+                    onCreateFolder()
+                }
+                if (cfg.homeFolders.isNotEmpty()) {
+                    MenuRow(Icons.Rounded.DriveFileMove, "Add to folder") { stage = 3 }
+                }
+                MenuRow(Icons.Rounded.OpenWith, "Reorder home apps") {
+                    onDismiss()
+                    onStartReorder()
+                }
                 MenuRow(Icons.Rounded.ChevronLeft, "Move earlier") { vm.moveFavorite(HomeMode.SMART, appKey, -1) }
                 MenuRow(Icons.Rounded.ChevronRight, "Move later") { vm.moveFavorite(HomeMode.SMART, appKey, 1) }
                 MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from Home") {
@@ -540,13 +576,24 @@ fun SmartHomeIconMenu(
             title = "Double tap opens",
             apps = appMap.values.filter { !it.isHidden && it.key != appKey }.sortedBy { it.displayName.lowercase() },
             vm = vm,
-            onDismiss = onDismiss,
+            onDismiss = { stage = 0 },
             onPick = { picked ->
                 vm.updateSettings { s -> SmartOps.update(s) { it.copy(doubleTap = it.doubleTap + (appKey to picked.key)) } }
                 onDismiss()
             }
         )
-        else -> SmartPopupWidgetPicker(vm, settings, appKey, onDismiss)
+        2 -> SmartPopupWidgetPicker(vm, settings, appKey) { stage = 0 }
+        else -> SmartChoiceDialog(
+            title = "Add to folder",
+            options = cfg.homeFolders,
+            selected = null,
+            label = { "${it.name} (${it.appKeys.size})" },
+            onDismiss = { stage = 0 },
+            onPick = { folder ->
+                onAddToFolder(folder.id)
+                onDismiss()
+            }
+        )
     }
 }
 
@@ -708,5 +755,488 @@ fun SmartPopupWidgetOverlay(vm: MainViewModel, settings: LauncherSettings, widge
                     .pointerInput(Unit) { detectTapGestures { } }
             ) { WidgetView(widget, vm, Modifier.fillMaxSize()) }
         }
+    }
+}
+
+// ------------------------------------------------------------------ smart folders
+
+internal fun smartSaveFolder(
+    list: List<HomeFolder>,
+    id: String?,
+    name: String,
+    keys: List<String>,
+    exclusive: Boolean = false
+): List<HomeFolder> {
+    val clean = keys.distinct()
+    val base = if (exclusive) {
+        val taken = clean.toSet()
+        list.map { if (it.id == id) it else it.copy(appKeys = it.appKeys - taken) }
+            .filter { it.id == id || it.appKeys.isNotEmpty() }
+    } else {
+        list
+    }
+    return when {
+        id == null -> if (clean.isEmpty()) base else base + HomeFolder(
+            id = LayoutSeeder.newId(if (exclusive) "sdfld" else "shfld"),
+            name = name.ifBlank { "Folder" },
+            appKeys = clean
+        )
+        clean.isEmpty() -> base.filterNot { it.id == id }
+        else -> base.map {
+            if (it.id == id) it.copy(name = name.ifBlank { it.name }, appKeys = clean) else it
+        }
+    }
+}
+
+internal fun smartMoveFolder(list: List<HomeFolder>, id: String, delta: Int): List<HomeFolder> {
+    val m = list.toMutableList()
+    val i = m.indexOfFirst { it.id == id }
+    val j = i + delta
+    if (i < 0 || j < 0 || j >= m.size) return list
+    val item = m.removeAt(i)
+    m.add(j, item)
+    return m
+}
+
+internal fun smartAddAppToFolder(
+    list: List<HomeFolder>,
+    folderId: String,
+    appKey: String,
+    exclusive: Boolean = false
+): List<HomeFolder> = list.mapNotNull { f ->
+    when {
+        f.id == folderId -> f.copy(appKeys = (f.appKeys + appKey).distinct())
+        exclusive -> f.copy(appKeys = f.appKeys - appKey).takeIf { it.appKeys.isNotEmpty() }
+        else -> f
+    }
+}
+
+/** Opened Smart folder card: tap to launch, long-press app to remove, inline rename and Edit apps. */
+@Composable
+fun SmartFolderPopup(
+    vm: MainViewModel,
+    settings: LauncherSettings,
+    appMap: Map<String, AppEntry>,
+    folder: HomeFolder,
+    isHomeFolder: Boolean,
+    onUpdateFolder: (HomeFolder) -> Unit,
+    onDeleteFolder: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalOmniTokens.current
+    val liquid = LocalOmniLiquidGlass.current
+    val focusManager = LocalFocusManager.current
+    val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
+    var name by remember(folder.id) { mutableStateOf(folder.name) }
+    var editingApps by remember(folder.id) { mutableStateOf(false) }
+    var appMenuTarget by remember(folder.id) { mutableStateOf<Pair<String, Rect>?>(null) }
+
+    SmartScrim(
+        onClose = {
+            focusManager.clearFocus()
+            onDismiss()
+        },
+        alignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+        ) {
+            BasicTextField(
+                value = name,
+                onValueChange = { next ->
+                    val trimmed = next.take(30)
+                    name = trimmed
+                    onUpdateFolder(folder.copy(name = trimmed.trim().ifBlank { "Folder" }))
+                },
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    shadow = LabelShadow
+                ),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+            Text(
+                text = "${apps.size} apps",
+                color = Color(0xB3FFFFFF),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .omniLiquidGlass(
+                        shape = RoundedCornerShape(28.dp),
+                        tokens = tokens,
+                        liquidGlass = liquid,
+                        surfaceAlpha = 0.88f
+                    )
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .padding(horizontal = 12.dp, vertical = 18.dp)
+            ) {
+                if (apps.isEmpty()) {
+                    Text(
+                        text = "No apps in this folder yet",
+                        color = Color(0xB3FFFFFF),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp)
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        modifier = Modifier.heightIn(max = 380.dp)
+                    ) {
+                        items(apps, key = { it.key }) { app ->
+                            AppIconButton(
+                                app = app,
+                                settings = settings,
+                                iconSize = 56.dp,
+                                showLabel = true,
+                                onClick = {
+                                    vm.launchApp(app)
+                                    onDismiss()
+                                },
+                                onClickWithBounds = { rect ->
+                                    vm.launchApp(app, rect)
+                                    onDismiss()
+                                },
+                                onLongClick = { rect ->
+                                    appMenuTarget = app.key to rect
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(top = 14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                        .clickable { editingApps = true }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.Checklist, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit apps", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x2EFF6B6B))
+                        .clickable {
+                            onDeleteFolder()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFF8A8A), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isHomeFolder) "Remove" else "Delete",
+                        color = Color(0xFFFF8A8A),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+            Text(
+                text = "Tap title to rename  •  Hold an app to remove it",
+                color = Color(0x99FFFFFF),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+        }
+    }
+
+    val target = appMenuTarget
+    val targetApp = target?.let { appMap[it.first] }
+    if (target != null && targetApp != null) {
+        BackHandler { appMenuTarget = null }
+        AnchoredPopup(anchor = target.second, onDismiss = { appMenuTarget = null }) {
+            MenuHeader(
+                title = targetApp.displayName,
+                subtitle = "In ${folder.name}",
+                leading = { AppIconImage(targetApp, 32.dp, iconShapeToCompose(settings.iconShape)) }
+            )
+            MenuRow(Icons.Rounded.OpenInNew, "Open") {
+                appMenuTarget = null
+                vm.launchApp(targetApp)
+                onDismiss()
+            }
+            MenuRow(Icons.Rounded.RemoveCircleOutline, "Remove from folder") {
+                val remaining = folder.appKeys - targetApp.key
+                appMenuTarget = null
+                if (remaining.isEmpty()) {
+                    onDeleteFolder()
+                    onDismiss()
+                } else {
+                    onUpdateFolder(folder.copy(appKeys = remaining))
+                }
+            }
+            MenuRow(Icons.Rounded.MoreHoriz, "App info & options") {
+                appMenuTarget = null
+                onDismiss()
+                vm.showAppMenu(AppMenuRequest(targetApp.key, target.second))
+            }
+        }
+    }
+
+    if (editingApps) {
+        val choices = remember(appMap, folder.appKeys) {
+            appMap.values.filter { !it.isHidden || it.key in folder.appKeys }.sortedBy { it.displayName.lowercase() }
+        }
+        MultiAppPickerDialog(
+            title = "Edit ${folder.name}",
+            apps = choices,
+            initial = folder.appKeys,
+            settings = settings,
+            initialName = folder.name,
+            onDismiss = { editingApps = false },
+            onDone = { newName, keys ->
+                editingApps = false
+                if (keys.isEmpty()) {
+                    onDeleteFolder()
+                    onDismiss()
+                } else {
+                    val finalName = newName.ifBlank { folder.name }
+                    name = finalName
+                    onUpdateFolder(folder.copy(name = finalName, appKeys = keys))
+                }
+            }
+        )
+    }
+}
+
+/** Long-press menu for a Smart home folder or drawer folder. */
+@Composable
+fun SmartFolderMenu(
+    settings: LauncherSettings,
+    appMap: Map<String, AppEntry>,
+    folder: HomeFolder,
+    anchor: Rect,
+    isHomeFolder: Boolean,
+    canMoveEarlier: Boolean,
+    canMoveLater: Boolean,
+    onOpen: () -> Unit,
+    onRename: (String) -> Unit,
+    onUpdateApps: (name: String, keys: List<String>) -> Unit,
+    onChangeStyle: (FolderStyle?) -> Unit,
+    onMove: (Int) -> Unit,
+    onUngroupToHome: (() -> Unit)? = null,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    // 0 menu, 1 rename dialog, 2 edit apps picker
+    var stage by remember(folder.id) { mutableIntStateOf(0) }
+    val previewApps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
+
+    when (stage) {
+        0 -> {
+            BackHandler(onBack = onDismiss)
+            AnchoredPopup(anchor = anchor, onDismiss = onDismiss) {
+                MenuHeader(
+                    title = folder.name,
+                    subtitle = "${folder.appKeys.size} apps",
+                    leading = {
+                        FolderIconImage(
+                            apps = previewApps,
+                            style = folder.style ?: settings.folderStyle,
+                            size = 34.dp,
+                            shape = iconShapeToCompose(settings.iconShape)
+                        )
+                    }
+                )
+                MenuRow(Icons.Rounded.FolderOpen, "Open") {
+                    onDismiss()
+                    onOpen()
+                }
+                MenuRow(Icons.Rounded.Edit, "Rename folder") { stage = 1 }
+                MenuRow(Icons.Rounded.Checklist, "Add / remove apps") { stage = 2 }
+                MenuRow(Icons.Rounded.Style, "Folder look", trailing = folder.style?.title ?: "Default") {
+                    val styles = listOf<FolderStyle?>(null) + FolderStyle.entries
+                    val next = styles[(styles.indexOf(folder.style) + 1) % styles.size]
+                    onChangeStyle(next)
+                }
+                if (canMoveEarlier) {
+                    MenuRow(Icons.Rounded.ChevronLeft, "Move earlier") { onMove(-1) }
+                }
+                if (canMoveLater) {
+                    MenuRow(Icons.Rounded.ChevronRight, "Move later") { onMove(1) }
+                }
+                MenuDivider()
+                if (isHomeFolder && onUngroupToHome != null) {
+                    MenuRow(Icons.Rounded.CallSplit, "Ungroup to Home") {
+                        onUngroupToHome()
+                        onDismiss()
+                    }
+                }
+                MenuRow(
+                    Icons.Rounded.RemoveCircleOutline,
+                    if (isHomeFolder) "Remove folder" else "Delete folder, keep apps",
+                    tint = Color(0xFFFF6B6B)
+                ) {
+                    onDelete()
+                    onDismiss()
+                }
+            }
+        }
+        1 -> {
+            var draft by remember(folder.id) { mutableStateOf(folder.name) }
+            AlertDialog(
+                onDismissRequest = { stage = 0 },
+                title = { Text("Rename folder", fontSize = 18.sp) },
+                text = {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(30) },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onRename(draft.trim().ifBlank { "Folder" })
+                        onDismiss()
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { stage = 0 }) { Text("Cancel") } }
+            )
+        }
+        else -> {
+            val choices = remember(appMap, folder.appKeys) {
+                appMap.values.filter { !it.isHidden || it.key in folder.appKeys }.sortedBy { it.displayName.lowercase() }
+            }
+            MultiAppPickerDialog(
+                title = "Edit ${folder.name}",
+                apps = choices,
+                initial = folder.appKeys,
+                settings = settings,
+                initialName = folder.name,
+                onDismiss = { stage = 0 },
+                onDone = { newName, keys ->
+                    onUpdateApps(newName, keys)
+                    onDismiss()
+                }
+            )
+        }
+    }
+}
+
+/** Settings dialog to create, edit, reorder, and delete Smart home or app-page folders. */
+@Composable
+fun SmartFoldersDialog(
+    vm: MainViewModel,
+    settings: LauncherSettings,
+    apps: List<AppEntry>,
+    isHome: Boolean,
+    onDismiss: () -> Unit
+) {
+    val cfg = settings.smart
+    val folders = if (isHome) cfg.homeFolders else cfg.drawerFolders
+    val visible = remember(apps) { apps.filter { !it.isHidden }.sortedBy { it.displayName.lowercase() } }
+    // null closed, "" new folder, else editing folder id
+    var editingId by remember { mutableStateOf<String?>(null) }
+
+    fun updateFolders(transform: (List<HomeFolder>) -> List<HomeFolder>) {
+        vm.updateSettings { s ->
+            SmartOps.update(s) { c ->
+                if (isHome) c.copy(homeFolders = transform(c.homeFolders))
+                else c.copy(drawerFolders = transform(c.drawerFolders))
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isHome) "Home folders" else "App folders", fontSize = 18.sp) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                if (folders.isEmpty()) {
+                    Text(
+                        if (isHome) "No home folders yet. Create one here or hold a home icon."
+                        else "No app folders yet. Create one here or tap the folder icon on the app page.",
+                        fontSize = 13.sp,
+                        color = Muted
+                    )
+                }
+                folders.forEachIndexed { i, folder ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { editingId = folder.id }
+                                .padding(horizontal = 6.dp, vertical = 9.dp)
+                        ) {
+                            Icon(Icons.Rounded.Folder, null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(folder.name, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${folder.appKeys.size} apps", fontSize = 11.sp, color = Muted)
+                            }
+                        }
+                        SmallIconButton(Icons.Rounded.KeyboardArrowUp, "Move up", enabled = i > 0) {
+                            updateFolders { smartMoveFolder(it, folder.id, -1) }
+                        }
+                        SmallIconButton(Icons.Rounded.KeyboardArrowDown, "Move down", enabled = i < folders.size - 1) {
+                            updateFolders { smartMoveFolder(it, folder.id, 1) }
+                        }
+                        SmallIconButton(Icons.Rounded.Delete, "Delete") {
+                            updateFolders { it.filterNot { f -> f.id == folder.id } }
+                        }
+                    }
+                }
+                DialogRow("Create folder", icon = Icons.Rounded.CreateNewFolder) { editingId = "" }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+
+    val editTarget = editingId
+    if (editTarget != null) {
+        val existing = folders.firstOrNull { it.id == editTarget }
+        MultiAppPickerDialog(
+            title = if (existing == null) "New folder" else "Edit ${existing.name}",
+            apps = visible,
+            initial = existing?.appKeys ?: emptyList(),
+            settings = settings,
+            initialName = existing?.name ?: "Folder",
+            onDismiss = { editingId = null },
+            onDone = { newName, keys ->
+                updateFolders { smartSaveFolder(it, existing?.id, newName, keys, exclusive = !isHome) }
+                editingId = null
+            }
+        )
     }
 }

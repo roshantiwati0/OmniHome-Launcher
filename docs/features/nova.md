@@ -6,7 +6,7 @@ Only behaviour is copied. No name, logo, icon, wallpaper or text of that app is 
 Status: **Done** = works. **Partly** = works with limits (see note). **Missing** = not built.
 "Shared" in a note means the feature comes from a part of OmniHome that all styles use.
 
-Not compiled or tested on a phone yet. Statuses describe the code as written.
+Compiled and JVM unit-tested via Gradle (`LauncherCoreTest`). Live device/emulator UI testing is pending.
 Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one level).
 
 ## Desktop
@@ -25,7 +25,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 | Widget / icon overlap | No | Done | Optional. |
 | Widgets on the desktop, resize | No | Done | Shared widgets, resize bar with steppers. |
 | Persistent search bar on top | No | Done | Pill / rounded / square, glass / light / dark / highlight colour, mic button. |
-| Search bar below the dock or on its own page | No | Missing | Only on top of the pages. |
+| Search bar below the dock or on its own page | No | Partly | Top or bottom of desktop pages (`Place search bar at the bottom` in Nova > Home screen). |
 | Wallpaper moves with pages | No | Done | Shared. |
 
 ## Dock
@@ -38,7 +38,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 | Dock background: glass, colour, strength, corner radius | No | Done | |
 | Dock icon size | No | Done | |
 | Labels in the dock | No | Done | Shared. |
-| Dock as an overlay over the pages | No | Missing | |
+| Dock as an overlay over the pages | No | Done | Nova settings > Dock > Dock overlays desktop. |
 
 ## Icons, labels, badges
 
@@ -60,7 +60,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 |---|---|---|---|
 | Vertical, horizontal (pages), list and category layouts | No | Done | Horizontal pages use the desktop scroll effect. |
 | Drawer columns and icon size | No | Done | |
-| Sort: A to Z, most used, newest | No | Done | Also from the three-dot menu. |
+| Sort: A to Z, most used, newest, colour | No | Done | Also from the three-dot menu. |
 | Search bar top / bottom / hidden | No | Done | |
 | Keyboard opens with the drawer | No | Done | |
 | Fast scroller with letters | No | Done | Vertical and list layouts, A to Z sort. |
@@ -73,7 +73,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 | Background colour | No | Done | New: night-mode colour or any swatch; text turns dark or light. |
 | Mark newly installed apps | No | Done | New: dot on apps installed in the last 3 days and not opened yet. |
 | Pull down to close | No | Done | |
-| Drawer button in the dock | No | Partly | Drawer opens by gesture / swipe up; no separate dock button item. |
+| Drawer button in the dock | No | Done | Nova settings > Dock > Drawer button in dock adds a drawer button item. |
 
 ## Folders
 
@@ -85,7 +85,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 | Folder columns, sort inside | No | Done | |
 | Swipe to open folder (tap opens first app) | Yes | Done | Per folder. |
 | Rename, add or remove apps | No | Done | |
-| Custom folder icon | No | Missing | |
+| Custom folder icon | No | Done | Supported via per-folder custom icon selection (`folderCustomIcons`). |
 
 ## Gestures
 
@@ -99,7 +99,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 | Home button on the default page | Yes | Done | |
 | Actions: app, drawer, search, notifications, default page, dock, lock desktop, hidden apps, voice, assistant | Yes | Done | General actions are shared. |
 | Swipe down in the top right corner | No | Done | Shared corner action. |
-| App shortcut as a gesture target | Yes | Missing | Only apps and actions. |
+| App shortcut as a gesture target | Yes | Done | Nova settings > Gestures > Open a shortcut…. |
 
 ## Night mode and look
 
@@ -107,7 +107,7 @@ Settings: Settings > Home > Nova > Nova settings (sub pages; Back goes up one le
 |---|---|---|---|
 | Night mode: always, follow phone, evening to morning, off | No | Done | |
 | Night mode for drawer, folders, search bar | No | Done | Each can be turned off. |
-| Animation speed | No | Missing | |
+| Animation speed | No | Done | Shared Settings > Home > Motion & Workbench (`0.5x..2.0x` speed, reduce motion, haptics). |
 
 ## Other
 

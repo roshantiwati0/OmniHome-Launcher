@@ -211,21 +211,21 @@ fun Modifier.homeGestures(
     val haptics = LocalHapticFeedback.current
     val handlers by rememberUpdatedState(
         HomeGestureHandlers(
-            onDoubleTap = { vm.executeGesture(gestures.doubleTap) },
+            onDoubleTap = { vm.executeGesture(gestures.doubleTap, "doubleTap") },
             onLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onLongPress(it)
             },
-            onSwipeUp = { if (onSwipeUp != null) onSwipeUp() else vm.executeGesture(gestures.swipeUp) },
+            onSwipeUp = { if (onSwipeUp != null) onSwipeUp() else vm.executeGesture(gestures.swipeUp, "swipeUp") },
             onSwipeDown = { x, y ->
                 if (onSwipeDown != null) onSwipeDown(x, y)
-                else if (x > 0.72f && y < 0.3f) vm.executeGesture(gestures.swipeDownRightCorner)
-                else vm.executeGesture(gestures.swipeDown)
+                else if (x > 0.72f && y < 0.3f) vm.executeGesture(gestures.swipeDownRightCorner, "swipeDownRightCorner")
+                else vm.executeGesture(gestures.swipeDown, "swipeDown")
             },
-            onPinchIn = { vm.executeGesture(gestures.pinchIn) },
-            onPinchOut = { vm.executeGesture(gestures.pinchOut) },
-            onTwoFingerUp = { vm.executeGesture(gestures.twoFingerSwipeUp) },
-            onTwoFingerDown = { vm.executeGesture(gestures.twoFingerSwipeDown) }
+            onPinchIn = { vm.executeGesture(gestures.pinchIn, "pinchIn") },
+            onPinchOut = { vm.executeGesture(gestures.pinchOut, "pinchOut") },
+            onTwoFingerUp = { vm.executeGesture(gestures.twoFingerSwipeUp, "twoFingerSwipeUp") },
+            onTwoFingerDown = { vm.executeGesture(gestures.twoFingerSwipeDown, "twoFingerSwipeDown") }
         )
     )
     return this.pointerInput(Unit) { detectHomeGestures { handlers } }

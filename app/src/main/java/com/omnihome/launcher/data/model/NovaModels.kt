@@ -12,7 +12,9 @@ enum class NovaScrollEffect(val title: String) {
     TABLET("Tablet"),
     ZOOM("Zoom"),
     WHEEL("Wheel"),
-    FLIP("Flip")
+    FLIP("Flip"),
+    FADE("Fade"),
+    CAROUSEL("Carousel")
 }
 
 @Serializable
@@ -21,6 +23,13 @@ enum class NovaPageIndicator(val title: String) {
     LINE("Line"),
     NUMBERS("Numbers"),
     NONE("Off")
+}
+
+@Serializable
+enum class NovaDockStyle(val title: String) {
+    FLOATING_PILL("Floating capsule"),
+    FULL_BAR("Full width bar"),
+    TRANSPARENT("Icons only")
 }
 
 @Serializable
@@ -89,7 +98,8 @@ enum class NovaDrawerAnim(val title: String) {
 enum class NovaSort(val title: String) {
     NAME("A to Z"),
     MOST_USED("Most used"),
-    NEWEST("Newest first")
+    NEWEST("Newest first"),
+    COLOR("By colour")
 }
 
 @Serializable
@@ -122,10 +132,15 @@ enum class NovaAction(val title: String) {
 data class NovaBinding(
     val action: GestureAction = GestureAction.NONE,
     val appKey: String? = null,
-    val nova: NovaAction = NovaAction.NONE
+    val nova: NovaAction = NovaAction.NONE,
+    val shortcutPkg: String? = null,
+    val shortcutId: String? = null,
+    val shortcutLabel: String? = null
 ) {
     val isNothing: Boolean
-        get() = nova == NovaAction.NONE && (action == GestureAction.NONE || (action == GestureAction.OPEN_APP && appKey == null))
+        get() = nova == NovaAction.NONE &&
+            shortcutId == null &&
+            (action == GestureAction.NONE || (action == GestureAction.OPEN_APP && appKey == null))
 }
 
 /** Everything that belongs to the Nova style only. */
@@ -193,7 +208,12 @@ data class NovaConfig(
     // gestures
     val bindings: Map<String, NovaBinding> = emptyMap(),
     /** App key to the app that opens when you swipe down on its icon. */
-    val iconSwipeDown: Map<String, String> = emptyMap()
+    val iconSwipeDown: Map<String, String> = emptyMap(),
+    val searchBarBottom: Boolean = false,
+    val dockOverlay: Boolean = false,
+    val dockDrawerButton: Boolean = false,
+    val dockStyle: NovaDockStyle = NovaDockStyle.FLOATING_PILL,
+    val dockBottomGapDp: Int = 12
 )
 
 /** Gesture ids with the name shown in settings. */
@@ -253,7 +273,7 @@ fun LauncherSettings.novaBinding(id: String): NovaBinding {
 
 fun LauncherSettings.withNovaBinding(id: String, binding: NovaBinding): LauncherSettings {
     val base = gestures.novaBase(id)
-    val plain = binding.nova == NovaAction.NONE && binding.action != GestureAction.OPEN_APP
+    val plain = binding.nova == NovaAction.NONE && binding.action != GestureAction.OPEN_APP && binding.shortcutId == null
     return when {
         base != null && plain -> copy(
             gestures = gestures.withNovaBase(id, binding.action),

@@ -4,8 +4,10 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,13 +24,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
@@ -50,16 +61,41 @@ fun WidgetStudioScreen(vm: MainViewModel, settings: LauncherSettings) {
     val clipboard = LocalClipboardManager.current
     var editing by remember { mutableStateOf<WidgyWidgetConfig?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var importingBundle by remember { mutableStateOf(false) }
+    var exportingBundle by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<WidgyWidgetConfig?>(null) }
     var swapping by remember { mutableStateOf<WidgetInstance?>(null) }
     val current = editing
     // Back in the editor returns to the list of designs, not all the way home
     BackHandler(enabled = current != null) { editing = null }
 
+    fun importBundleList(parsed: List<WidgyWidgetConfig>) {
+        if (parsed.isEmpty()) {
+            vm.showToast("No valid widget designs found")
+            return
+        }
+        val existingIds = settings.customWidgyConfigs.map { it.id }.toSet()
+        val fresh = parsed.filterNot { it.id in existingIds }
+        val toAdd = if (fresh.isNotEmpty()) fresh else parsed.map { it.asNewDesign() }
+        vm.importWidgyDesigns(toAdd)
+    }
+
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val parsed = readDesignFile(context, uri)
             if (parsed == null) vm.showToast("That file is not a widget design") else editing = parsed
+        }
+    }
+    val saveBundleFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            val ok = writeDesignBundleFile(context, uri, settings.customWidgyConfigs)
+            vm.showToast(if (ok) "All designs exported to file" else "Could not write bundle file")
+        }
+    }
+    val openBundleFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importBundleList(readDesignBundleFile(context, uri))
+            importingBundle = false
         }
     }
 
@@ -82,6 +118,14 @@ fun WidgetStudioScreen(vm: MainViewModel, settings: LauncherSettings) {
                         ClickRow("Paste a shared design", "Use a share code someone sent you") { importing = true }
                         ClickRow("Open a design file", "A design saved from this studio") {
                             runCatching { openFile.launch(arrayOf("text/*", "application/json", "application/octet-stream")) }
+                        }
+                        if (designs.isNotEmpty()) {
+                            ClickRow("Export all designs", "Save or share all ${designs.size} designs as JSON") {
+                                exportingBundle = true
+                            }
+                        }
+                        ClickRow("Import designs bundle", "Restore or import designs from a JSON bundle") {
+                            importingBundle = true
                         }
                         ClickRow("Ready-made widgets", "Clocks, weather, calendar, photos and more") {
                             vm.setStudioOpen(false)
@@ -146,6 +190,49 @@ fun WidgetStudioScreen(vm: MainViewModel, settings: LauncherSettings) {
                 val parsed = decodeDesignCode(raw)
                 if (parsed == null) vm.showToast("That is not a widget design") else editing = parsed
                 importing = false
+            }
+        )
+    }
+
+    if (exportingBundle) {
+        AlertDialog(
+            onDismissRequest = { exportingBundle = false },
+            title = { Text("Export all designs", fontSize = 18.sp) },
+            text = {
+                Column {
+                    Text(
+                        "Exports all ${settings.customWidgyConfigs.size} custom designs as a JSON bundle. Local photo URIs stay on this device.",
+                        fontSize = 13.sp, lineHeight = 18.sp
+                    )
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(encodeDesignBundle(settings.customWidgyConfigs)))
+                        vm.showToast("Designs JSON copied to clipboard")
+                        exportingBundle = false
+                    }) { Text("Copy JSON bundle") }
+                    TextButton(onClick = {
+                        shareDesignBundleText(context, settings.customWidgyConfigs)
+                        exportingBundle = false
+                    }) { Text("Share JSON") }
+                    TextButton(onClick = {
+                        runCatching { saveBundleFile.launch("omnihome-widgets.json") }
+                        exportingBundle = false
+                    }) { Text("Save as .json file") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { exportingBundle = false }) { Text("Close") } }
+        )
+    }
+
+    if (importingBundle) {
+        ImportBundleDialog(
+            clipboardText = { clipboard.getText()?.text.orEmpty() },
+            onDismiss = { importingBundle = false },
+            onPickFile = {
+                runCatching { openBundleFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
+            },
+            onImport = { raw ->
+                importBundleList(decodeDesignBundle(raw))
+                importingBundle = false
             }
         )
     }
@@ -264,6 +351,34 @@ private fun ImportDialog(clipboardText: () -> String, onDismiss: () -> Unit, onI
 }
 
 @Composable
+private fun ImportBundleDialog(
+    clipboardText: () -> String,
+    onDismiss: () -> Unit,
+    onPickFile: () -> Unit,
+    onImport: (String) -> Unit
+) {
+    var raw by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import designs bundle") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = raw, onValueChange = { raw = it },
+                    label = { Text("Paste JSON bundle") }, maxLines = 6, modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { raw = clipboardText() }) { Text("Paste clipboard") }
+                    TextButton(onClick = onPickFile) { Text("Choose .json file") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onImport(raw) }, enabled = raw.isNotBlank()) { Text("Import") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
 private fun WidgyEditor(initial: WidgyWidgetConfig, vm: MainViewModel, settings: LauncherSettings, onBack: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -288,6 +403,7 @@ private fun WidgyEditor(initial: WidgyWidgetConfig, vm: MainViewModel, settings:
 
     fun leave() {
         when {
+            state.panMode -> state.panMode = false
             state.multiMode -> {
                 state.multiMode = false
                 state.multi = emptySet()
@@ -326,14 +442,116 @@ private fun WidgyEditor(initial: WidgyWidgetConfig, vm: MainViewModel, settings:
             StudioIconButton(Icons.Rounded.Redo, "Redo", enabled = state.redoStack.isNotEmpty()) { state.redo() }
         }
     ) {
-        StudioCanvas(
-            state = state,
-            telemetry = telemetry,
-            media = media,
-            widthFraction = (draft.spanCols.toFloat() / maxCols).coerceIn(0.4f, 1f),
-            height = (draft.spanRows.coerceIn(1, 4) * 70).dp.coerceAtMost(190.dp),
-            onLayerTapped = { tab = 1 }
-        )
+        val widthFraction = (draft.spanCols.toFloat() / maxCols).coerceIn(0.4f, 1f)
+        val canvasHeight = (draft.spanRows.coerceIn(1, 4) * 70).dp.coerceAtMost(190.dp)
+        var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+        var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+        fun clampPan(raw: Offset, z: Float = state.zoom, size: IntSize = viewportSize): Offset {
+            if (z <= 1f || size.width <= 0 || size.height <= 0) return Offset.Zero
+            val maxX = (size.width * (z - 1f) / 2f).coerceAtLeast(0f)
+            val maxY = (size.height * (z - 1f) / 2f).coerceAtLeast(0f)
+            return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+        }
+
+        LaunchedEffect(state.zoom, viewportSize) {
+            if (state.zoom <= 1f) {
+                panOffset = Offset.Zero
+                state.panMode = false
+            } else {
+                panOffset = clampPan(panOffset)
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
+                .onSizeChanged { viewportSize = it }
+                .pointerInput(state.zoom, viewportSize) {
+                    if (state.zoom <= 1f) return@pointerInput
+                    awaitPointerEventScope {
+                        var lastCentroid: Offset? = null
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                val centroid = pressed.fold(Offset.Zero) { acc, c -> acc + c.position } / pressed.size.toFloat()
+                                val prev = lastCentroid
+                                if (prev != null) {
+                                    panOffset = clampPan(panOffset + (centroid - prev))
+                                }
+                                lastCentroid = centroid
+                                pressed.forEach { it.consume() }
+                            } else {
+                                lastCentroid = null
+                            }
+                        }
+                    }
+                }
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = state.zoom
+                        scaleY = state.zoom
+                        translationX = panOffset.x
+                        translationY = panOffset.y
+                    }
+            ) {
+                StudioCanvas(
+                    state = state,
+                    telemetry = telemetry,
+                    media = media,
+                    widthFraction = widthFraction,
+                    height = canvasHeight,
+                    onLayerTapped = { tab = 1 }
+                )
+                if (state.showGrid) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val innerW = (size.width - 84.dp.toPx()).coerceAtLeast(1f) * widthFraction
+                        val innerH = canvasHeight.toPx()
+                        val left = (size.width - innerW) / 2f
+                        val top = (size.height - innerH) / 2f
+                        val subdivisions = if (state.zoom >= 1.5f) 20 else 10
+                        for (i in 1 until subdivisions) {
+                            val frac = i.toFloat() / subdivisions
+                            val isMajor = subdivisions == 10 || i % 2 == 0
+                            val isCenter = i * 2 == subdivisions
+                            val lineColor = when {
+                                isCenter -> Color(0x6622D3EE)
+                                isMajor -> Color(0x36FFFFFF)
+                                else -> Color(0x18FFFFFF)
+                            }
+                            val strokePx = if (isCenter) 1.2.dp.toPx() else 0.75.dp.toPx()
+                            val x = left + innerW * frac
+                            val y = top + innerH * frac
+                            drawLine(lineColor, Offset(x, top), Offset(x, top + innerH), strokePx)
+                            drawLine(lineColor, Offset(left, y), Offset(left + innerW, y), strokePx)
+                        }
+                        drawRect(
+                            color = Color(0x5522D3EE),
+                            topLeft = Offset(left, top),
+                            size = Size(innerW, innerH),
+                            style = Stroke(1.dp.toPx())
+                        )
+                    }
+                }
+            }
+            if (state.zoom > 1f && state.panMode) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(state.zoom, viewportSize) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                panOffset = clampPan(panOffset + dragAmount)
+                            }
+                        }
+                )
+            }
+        }
 
         StudioPillRow {
             StudioPill("Save & add to home", filled = true) {
@@ -354,8 +572,27 @@ private fun WidgyEditor(initial: WidgyWidgetConfig, vm: MainViewModel, settings:
                     state.multi = emptySet()
                 }
             }
-            StudioPill(if (state.snap) "Snap on" else "Snap off") { state.snap = !state.snap }
             if (alreadySaved) StudioPill("Delete") { confirmDelete = true }
+        }
+
+        StudioPillRow {
+            listOf(1f to "1x", 1.5f to "1.5x", 2f to "2x").forEach { (z, label) ->
+                StudioPill(label, filled = state.zoom == z) { state.zoom = z }
+            }
+            StudioPill(if (state.showGrid) "Grid on" else "Grid off", filled = state.showGrid) {
+                state.showGrid = !state.showGrid
+            }
+            StudioPill(if (state.snap) "Snap on" else "Snap off", filled = state.snap) {
+                state.snap = !state.snap
+            }
+            if (state.zoom > 1f) {
+                StudioPill(if (state.panMode) "Panning" else "Pan", filled = state.panMode) {
+                    state.panMode = !state.panMode
+                }
+                if (panOffset != Offset.Zero) {
+                    StudioPill("Center") { panOffset = Offset.Zero }
+                }
+            }
         }
 
         PillTabs(listOf("Layers", "Selected layer", "Widget"), tab) { tab = it }

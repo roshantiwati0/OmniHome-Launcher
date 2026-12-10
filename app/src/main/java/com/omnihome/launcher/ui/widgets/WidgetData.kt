@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import android.text.format.DateFormat
+import com.omnihome.launcher.data.model.LayoutSeeder
 import com.omnihome.launcher.data.model.ReadyWidgetKind
+import com.omnihome.launcher.data.model.SystemTelemetry
 import com.omnihome.launcher.data.model.WidgetInstance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +17,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
@@ -25,11 +31,15 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Calendar
 import java.util.Locale
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 
 // ------------------------------------------------------------ small options
 
@@ -46,14 +56,14 @@ fun WidgetInstance.withOpt(key: String, value: Boolean): WidgetInstance = withOp
 
 /** Names of the designs a kind of widget can be drawn in. One name means there is nothing to choose. */
 fun ReadyWidgetKind.variantNames(): List<String> = when (this) {
-    ReadyWidgetKind.DIGITAL_CLOCK -> listOf("Classic", "Stacked", "Bold", "With seconds", "Time only")
+    ReadyWidgetKind.DIGITAL_CLOCK -> listOf("Classic", "Stacked", "Bold", "With seconds", "Time only", "Dot matrix")
     ReadyWidgetKind.ANALOG_CLOCK -> listOf("Classic", "Minimal", "Numbers", "Roman", "Dots", "Bold")
     ReadyWidgetKind.WORLD_CLOCK -> listOf("List", "Dials")
     ReadyWidgetKind.DATE -> listOf("Day card", "Long date", "Week strip", "Day of year")
     ReadyWidgetKind.CALENDAR_COUNTDOWN -> listOf("Days", "Days, hours, minutes", "Progress ring")
     ReadyWidgetKind.WEATHER_HOURLY -> listOf("Now and hours", "Now only", "Hour by hour")
     ReadyWidgetKind.DUAL_BATTERY -> listOf("Phone and earbuds", "Phone ring", "Bar", "Big number")
-    ReadyWidgetKind.STEP_RINGS -> listOf("Ring", "Bar", "Big number")
+    ReadyWidgetKind.STEP_RINGS -> listOf("Ring", "Bar", "Big number", "Weekly")
     ReadyWidgetKind.MUSIC_VISUALIZER -> listOf("Row", "Cover")
     ReadyWidgetKind.SUN_TIMES -> listOf("Arc", "Times")
     ReadyWidgetKind.TIME_PROGRESS -> listOf("Bars", "Rings")
@@ -63,14 +73,40 @@ fun ReadyWidgetKind.variantNames(): List<String> = when (this) {
 // ------------------------------------------------------------ timed widgets
 
 /**
- * The design to draw right now: the widget itself, or the first scheduled design whose time has come.
+ * Whether a weather rule matches the latest weather telemetry.
+ * Supported rules: "rain", "clear", "cloudy", "cold", "hot".
+ */
+fun weatherRuleMatches(rule: String, telemetry: SystemTelemetry?): Boolean {
+    if (telemetry == null || !telemetry.weatherLoaded) return false
+    val code = telemetry.weatherCode
+    return when (rule.lowercase(Locale.US)) {
+        "rain" -> code in 51..67 || code in 80..82 || code in 95..99
+        "clear" -> code == 0 || code == 1
+        "cloudy" -> code == 2 || code == 3 || code == 45 || code == 48
+        "cold" -> telemetry.weatherTempC <= 10
+        "hot" -> telemetry.weatherTempC >= 30
+        else -> false
+    }
+}
+
+/**
+ * The design to draw right now: the widget itself, or the first enabled schedule/weather rule whose condition matches.
  * [isoDay] is 1 for Monday … 7 for Sunday.
  */
-fun WidgetInstance.activeDesign(minuteOfDay: Int, isoDay: Int): WidgetInstance {
+fun WidgetInstance.activeDesign(
+    minuteOfDay: Int,
+    isoDay: Int,
+    telemetry: SystemTelemetry? = null
+): WidgetInstance {
     if (timedRules.isEmpty()) return this
     val yesterday = if (isoDay == 1) 7 else isoDay - 1
     val rule = timedRules.firstOrNull { r ->
-        if (!r.enabled || r.startMinute == r.endMinute) return@firstOrNull false
+        if (!r.enabled) return@firstOrNull false
+        val weatherKind = r.weatherRule.lowercase(Locale.US)
+        if (weatherKind.isNotBlank() && weatherKind != "time") {
+            return@firstOrNull (r.days.isEmpty() || isoDay in r.days) && weatherRuleMatches(weatherKind, telemetry)
+        }
+        if (r.startMinute == r.endMinute) return@firstOrNull false
         if (r.startMinute < r.endMinute) {
             minuteOfDay >= r.startMinute && minuteOfDay < r.endMinute && (r.days.isEmpty() || isoDay in r.days)
         } else {
@@ -188,6 +224,106 @@ fun computeMoon(atMillis: Long = System.currentTimeMillis()): MoonInfo {
     val toFull = ((SYNODIC_MONTH / 2.0 - age) % SYNODIC_MONTH + SYNODIC_MONTH) % SYNODIC_MONTH
     val toNew = (SYNODIC_MONTH - age) % SYNODIC_MONTH
     return MoonInfo(phase, Math.round(lit * 100.0).toInt(), age, name, toFull, toNew)
+}
+
+const val DEFAULT_MOON_LAT = 28.6139
+const val DEFAULT_MOON_LON = 77.2090
+
+/** Local moonrise and moonset timestamps in epoch milliseconds for one calendar day, or null when absent. */
+data class MoonTimes(
+    val moonrise: Long?,
+    val moonset: Long?
+)
+
+/** Returns telemetry lat/lon when available, otherwise falls back to New Delhi coordinates. */
+fun moonLocation(context: Context): Triple<Double, Double, Boolean> =
+    WidgetLiveData.location(context)?.let { Triple(it.first, it.second, false) }
+        ?: Triple(DEFAULT_MOON_LAT, DEFAULT_MOON_LON, true)
+
+/**
+ * Computes offline local Moonrise and Moonset for [date] at ([lat], [lon]) using low-precision lunar ephemeris
+ * with parallax, semi-diameter, and atmospheric refraction horizon correction.
+ */
+fun computeMoonTimes(date: LocalDate, lat: Double, lon: Double, zone: ZoneId = ZoneId.systemDefault()): MoonTimes {
+    val clampedLat = lat.coerceIn(-89.9, 89.9)
+    val latRad = rad(clampedLat)
+    val sinLat = sin(latRad)
+    val cosLat = cos(latRad)
+
+    fun altitudeDelta(millis: Long): Double {
+        val jd = millis / 86_400_000.0 + 2440587.5
+        val d = jd - 2451545.0
+        val t = d / 36525.0
+        val l0 = 218.3164477 + 481267.88123421 * t
+        val capD = rad(((297.8501921 + 445267.1114034 * t) % 360.0 + 360.0) % 360.0)
+        val ms = rad(((357.5291092 + 35999.0502909 * t) % 360.0 + 360.0) % 360.0)
+        val mm = rad(((134.9633964 + 477198.8675055 * t) % 360.0 + 360.0) % 360.0)
+        val f = rad(((93.2720950 + 483202.0175233 * t) % 360.0 + 360.0) % 360.0)
+
+        val lambdaDeg = ((l0 +
+            6.289 * sin(mm) +
+            1.274 * sin(2.0 * capD - mm) +
+            0.658 * sin(2.0 * capD) +
+            0.214 * sin(2.0 * mm) -
+            0.186 * sin(ms) -
+            0.114 * sin(2.0 * f)) % 360.0 + 360.0) % 360.0
+        val betaDeg = 5.128 * sin(f) +
+            0.280 * sin(mm + f) +
+            0.277 * sin(mm - f) +
+            0.173 * sin(2.0 * capD - f)
+        val parallaxDeg = 0.9507 +
+            0.0518 * cos(mm) +
+            0.0095 * cos(2.0 * capD - mm) +
+            0.0078 * cos(2.0 * capD) +
+            0.0028 * cos(2.0 * mm)
+
+        val eps = rad(23.4393 - 0.0130 * t)
+        val lam = rad(lambdaDeg)
+        val bet = rad(betaDeg)
+        val sinDec = (sin(bet) * cos(eps) + cos(bet) * sin(eps) * sin(lam)).coerceIn(-1.0, 1.0)
+        val dec = asin(sinDec)
+        val raDeg = ((deg(atan2(sin(lam) * cos(eps) - tan(bet) * sin(eps), cos(lam))) % 360.0) + 360.0) % 360.0
+
+        val gmstDeg = ((280.46061837 + 360.98564736629 * d + 0.000387933 * t * t) % 360.0 + 360.0) % 360.0
+        val hourAngle = rad(gmstDeg + lon - raDeg)
+        val sinAlt = (sinLat * sin(dec) + cosLat * cos(dec) * cos(hourAngle)).coerceIn(-1.0, 1.0)
+        val altDeg = deg(asin(sinAlt))
+        val targetAltDeg = 0.7275 * parallaxDeg - 0.5667
+        return altDeg - targetAltDeg
+    }
+
+    val startMs = date.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endMs = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val stepMs = 15 * 60_000L
+    var rise: Long? = null
+    var set: Long? = null
+    var t0 = startMs
+    var f0 = altitudeDelta(t0)
+    while (t0 < endMs) {
+        val t1 = minOf(t0 + stepMs, endMs)
+        val f1 = altitudeDelta(t1)
+        if (f0 < 0.0 && f1 >= 0.0 && rise == null) {
+            var lo = t0
+            var hi = t1
+            repeat(14) {
+                val mid = (lo + hi) / 2L
+                if (altitudeDelta(mid) < 0.0) lo = mid else hi = mid
+            }
+            rise = (lo + hi) / 2L
+        } else if (f0 >= 0.0 && f1 < 0.0 && set == null) {
+            var lo = t0
+            var hi = t1
+            repeat(14) {
+                val mid = (lo + hi) / 2L
+                if (altitudeDelta(mid) >= 0.0) lo = mid else hi = mid
+            }
+            set = (lo + hi) / 2L
+        }
+        if (rise != null && set != null) break
+        t0 = t1
+        f0 = f1
+    }
+    return MoonTimes(rise, set)
 }
 
 // ------------------------------------------------------ live data for widgets
@@ -378,4 +514,57 @@ fun aqiLabel(aqi: Int): String = when {
     aqi <= 200 -> "Unhealthy"
     aqi <= 300 -> "Very unhealthy"
     else -> "Hazardous"
+}
+
+// ------------------------------------------------------ single-widget share
+
+private const val WIDGET_CODE_PREFIX = "OMNIB1:"
+
+private val widgetShareJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = false
+    coerceInputValues = true
+}
+
+private fun WidgetInstance.withoutLocalFiles(): WidgetInstance = copy(
+    id = "",
+    photoUris = emptyList(),
+    style = style.copy(backgroundPhotoUri = null),
+    timedRules = timedRules.map { it.copy(widget = it.widget.withoutLocalFiles()) }
+)
+
+/** Encodes a ready-made widget into an OMNIB1: share code (gzip + URL-safe base64 JSON). */
+fun encodeWidgetCode(widget: WidgetInstance): String {
+    val json = widgetShareJson.encodeToString(widget.withoutLocalFiles())
+    val bytes = ByteArrayOutputStream()
+    GZIPOutputStream(bytes).use { it.write(json.toByteArray(Charsets.UTF_8)) }
+    return WIDGET_CODE_PREFIX + java.util.Base64.getUrlEncoder().encodeToString(bytes.toByteArray())
+}
+
+/** Decodes an OMNIB1: share code (or raw widget JSON) into a fresh built-in WidgetInstance. */
+fun decodeWidgetCode(raw: String): WidgetInstance? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    val json = if (text.contains(WIDGET_CODE_PREFIX)) {
+        val body = text.substringAfter(WIDGET_CODE_PREFIX).takeWhile { !it.isWhitespace() }
+        runCatching {
+            val packed = java.util.Base64.getUrlDecoder().decode(body)
+            GZIPInputStream(ByteArrayInputStream(packed)).use { String(it.readBytes().take(400_000).toByteArray(), Charsets.UTF_8) }
+        }.getOrNull() ?: return null
+    } else if (text.startsWith("{")) {
+        text
+    } else {
+        return null
+    }
+    val parsed = runCatching { widgetShareJson.decodeFromString<WidgetInstance>(json) }.getOrNull() ?: return null
+    if (parsed.readyKind == null || parsed.appWidgetId != null || parsed.widgyId != null) return null
+    return parsed.copy(
+        id = LayoutSeeder.newId("w"),
+        timedRules = parsed.timedRules.map { rule ->
+            rule.copy(
+                id = LayoutSeeder.newId("r"),
+                widget = rule.widget.copy(id = "", timedRules = emptyList())
+            )
+        }
+    )
 }

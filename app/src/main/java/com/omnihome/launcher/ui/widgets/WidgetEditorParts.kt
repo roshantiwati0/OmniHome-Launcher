@@ -37,6 +37,7 @@ import com.omnihome.launcher.data.model.*
 import com.omnihome.launcher.ui.components.ChoiceRow
 import com.omnihome.launcher.ui.components.ClickRow
 import com.omnihome.launcher.ui.components.SectionCard
+import com.omnihome.launcher.ui.components.ShortcutRow
 import com.omnihome.launcher.ui.components.SliderRow
 import com.omnihome.launcher.ui.components.SwatchColors
 import com.omnihome.launcher.ui.components.SwitchRow
@@ -366,6 +367,10 @@ fun WidgetLookSection(
         ColourRow("Text colour", style.textColor) { onChange(style.copy(textColor = it)) }
         ColourRow("Highlight colour", style.accentColor) { onChange(style.copy(accentColor = it)) }
         ChoiceRow("Font", WidgetFont.entries, style.font, { it.title }) { onChange(style.copy(font = it)) }
+        ChoiceRow("Text alignment", WidgyTextAlign.entries, style.textAlign, { it.title }) { onChange(style.copy(textAlign = it)) }
+        SwitchRow("Text shadow", style.textShadow, "Adds a drop shadow so text stays readable over photos") {
+            onChange(style.copy(textShadow = it))
+        }
         SliderRow("Text size", "${(style.textScale * 100).toInt()}%", style.textScale, 0.7f..1.4f, onFinished = onSave) {
             onStage(style.copy(textScale = it))
         }
@@ -393,8 +398,17 @@ private fun MinutePickerDialog(initialMinute: Int, onDismiss: () -> Unit, onPick
 
 private val dayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
 
+private val weatherRuleChoices = listOf(
+    "time" to "Time schedule",
+    "rain" to "Rain",
+    "clear" to "Clear",
+    "cloudy" to "Cloudy",
+    "cold" to "Cold (≤10°C)",
+    "hot" to "Hot (≥30°C)"
+)
+
 /**
- * The schedule of a timed widget: a list of other designs, each with a start, an end and its days.
+ * The schedule or weather rule of a timed widget: a list of other designs with a trigger condition.
  * [onChange] gets the whole widget back with the changed list, [onEditDesign] opens one design in the editor.
  */
 @Composable
@@ -411,20 +425,37 @@ fun TimedWidgetSection(
     }
 
     Text(
-        "A timed widget changes into another design by itself, for example a dark clock at night or your agenda on work days. " +
-            "Outside these times it shows its main design. When two times overlap, the first one in the list wins.",
+        "A timed widget changes into another design by itself by schedule or weather, for example a dark clock at night " +
+            "or a rain view when it rains. Outside these rules it shows its main design; the first matching rule wins.",
         color = Color(0xFF94A3B8), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 8.dp)
     )
 
     widget.timedRules.forEachIndexed { index, rule ->
-        SectionCard("Timed design ${index + 1}") {
+        val condition = rule.weatherRule.ifBlank { "time" }
+        val isTimeRule = condition == "time"
+        val condLabel = weatherRuleChoices.firstOrNull { it.first == condition }?.second ?: condition
+        SectionCard("Rule ${index + 1}  •  $condLabel") {
             SwitchRow("On", rule.enabled) { on -> update(rule.id) { it.copy(enabled = on) } }
-            ClickRow("Starts", value = minuteLabel(context, rule.startMinute)) { timeFor = rule.id to true }
-            ClickRow(
-                "Ends",
-                subtitle = if (rule.endMinute <= rule.startMinute) "The next day" else null,
-                value = minuteLabel(context, rule.endMinute)
-            ) { timeFor = rule.id to false }
+            ChoiceRow(
+                "Switch when",
+                weatherRuleChoices.map { it.first },
+                condition,
+                { key -> weatherRuleChoices.firstOrNull { it.first == key }?.second ?: key }
+            ) { chosen -> update(rule.id) { it.copy(weatherRule = chosen) } }
+            if (isTimeRule) {
+                ClickRow("Starts", value = minuteLabel(context, rule.startMinute)) { timeFor = rule.id to true }
+                ClickRow(
+                    "Ends",
+                    subtitle = if (rule.endMinute <= rule.startMinute) "The next day" else null,
+                    value = minuteLabel(context, rule.endMinute)
+                ) { timeFor = rule.id to false }
+            } else {
+                Text(
+                    "Active whenever current weather matches (location access is required for weather).",
+                    color = Color(0xFF94A3B8), fontSize = 12.sp, lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -483,23 +514,44 @@ fun TimedWidgetSection(
 // ---------------------------------------------------------------- tap action
 
 @Composable
-fun WidgetTapSection(widget: WidgetInstance, appLabel: String?, onChange: (WidgetInstance) -> Unit, onChooseApp: () -> Unit) {
+fun WidgetTapSection(
+    widget: WidgetInstance,
+    appLabel: String?,
+    shortcutLabel: String? = null,
+    onChange: (WidgetInstance) -> Unit,
+    onChooseApp: () -> Unit,
+    onChooseShortcut: () -> Unit = {}
+) {
+    var mode by remember(widget.id) {
+        mutableStateOf(
+            when {
+                widget.tapUrl.isNotBlank() -> "url"
+                !widget.tapShortcutPkg.isNullOrBlank() && !widget.tapShortcutId.isNullOrBlank() -> "shortcut"
+                else -> "action"
+            }
+        )
+    }
+    LaunchedEffect(widget.tapUrl, widget.tapShortcutPkg, widget.tapShortcutId, widget.tapAction) {
+        when {
+            widget.tapUrl.isNotBlank() -> mode = "url"
+            !widget.tapShortcutPkg.isNullOrBlank() && !widget.tapShortcutId.isNullOrBlank() -> mode = "shortcut"
+            widget.tapAction != GestureAction.NONE -> mode = "action"
+        }
+    }
+
     Text(
         "Choose what one tap on the widget does. With \"Nothing\" the widget keeps its own taps, " +
             "such as ticking a task or skipping a song.",
         color = Color(0xFF94A3B8), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 8.dp)
     )
     SectionCard("When you tap the widget") {
-        GestureAction.entries.forEach { action ->
-            val active = widget.tapAction == action
+        @Composable
+        fun tapRadioRow(title: String, active: Boolean, onClick: () -> Unit) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        if (action == GestureAction.OPEN_APP && widget.tapPackage == null) onChooseApp()
-                        else onChange(widget.copy(tapAction = action))
-                    }
+                    .clickable(onClick = onClick)
                     .padding(horizontal = 16.dp, vertical = 11.dp)
             ) {
                 Box(
@@ -509,13 +561,141 @@ fun WidgetTapSection(widget: WidgetInstance, appLabel: String?, onChange: (Widge
                         .background(if (active) Color(0xFF0A84FF) else Color.Transparent)
                         .border(1.5.dp, if (active) Color(0xFF0A84FF) else Color(0xFF64748B), CircleShape)
                 )
-                Text(action.title, color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(start = 14.dp))
+                Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(start = 14.dp))
+            }
+        }
+
+        tapRadioRow("Open web URL", mode == "url") {
+            mode = "url"
+            onChange(
+                widget.copy(
+                    tapAction = GestureAction.NONE,
+                    tapPackage = null,
+                    tapShortcutPkg = null,
+                    tapShortcutId = null
+                )
+            )
+        }
+        tapRadioRow("Open app shortcut", mode == "shortcut") {
+            mode = "shortcut"
+            if (widget.tapShortcutPkg.isNullOrBlank() || widget.tapShortcutId.isNullOrBlank()) {
+                onChooseShortcut()
+            } else {
+                onChange(
+                    widget.copy(
+                        tapAction = GestureAction.NONE,
+                        tapPackage = null,
+                        tapUrl = ""
+                    )
+                )
+            }
+        }
+        GestureAction.entries.forEach { action ->
+            val active = mode == "action" && widget.tapAction == action
+            tapRadioRow(action.title, active) {
+                mode = "action"
+                if (action == GestureAction.OPEN_APP && widget.tapPackage == null) {
+                    onChooseApp()
+                } else {
+                    onChange(
+                        widget.copy(
+                            tapAction = action,
+                            tapUrl = "",
+                            tapShortcutPkg = null,
+                            tapShortcutId = null
+                        )
+                    )
+                }
             }
         }
     }
-    if (widget.tapAction == GestureAction.OPEN_APP) {
-        SectionCard {
+    when {
+        mode == "url" -> SectionCard("Web URL") {
+            Column(Modifier.padding(12.dp)) {
+                OutlinedTextField(
+                    value = widget.tapUrl,
+                    onValueChange = { url ->
+                        onChange(
+                            widget.copy(
+                                tapAction = GestureAction.NONE,
+                                tapPackage = null,
+                                tapShortcutPkg = null,
+                                tapShortcutId = null,
+                                tapUrl = url.take(400)
+                            )
+                        )
+                    },
+                    label = { Text("Web URL, like https://example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        mode == "shortcut" -> SectionCard("App shortcut") {
+            ClickRow("Shortcut to open", value = shortcutLabel ?: "Choose") { onChooseShortcut() }
+        }
+        widget.tapAction == GestureAction.OPEN_APP -> SectionCard {
             ClickRow("App to open", value = appLabel ?: "Choose") { onChooseApp() }
+        }
+    }
+}
+
+/** Lists an app's shortcuts loaded via [MainViewModel.loadShortcuts]. */
+@Composable
+fun ShortcutChooser(
+    app: AppEntry,
+    vm: MainViewModel,
+    modifier: Modifier = Modifier,
+    onChooseAnotherApp: () -> Unit,
+    onPick: (ShortcutEntry) -> Unit
+) {
+    val canRead = remember { vm.canReadShortcuts() }
+    val shortcuts by produceState<List<ShortcutEntry>?>(initialValue = null, app.packageName, canRead) {
+        value = if (canRead) vm.loadShortcuts(app) else emptyList()
+    }
+    Column(modifier.fillMaxSize()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Text(
+                app.displayName,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onChooseAnotherApp) { Text("Change app") }
+        }
+        val list = shortcuts
+        when {
+            !canRead -> Text(
+                "Set OmniHome as your default home app to read app shortcuts.",
+                color = Color(0xFF94A3B8),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(24.dp)
+            )
+            list == null -> Text(
+                "Loading shortcuts…",
+                color = Color(0xFF94A3B8),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(24.dp)
+            )
+            list.isEmpty() -> Text(
+                "${app.displayName} has no shortcuts available.",
+                color = Color(0xFF94A3B8),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(24.dp)
+            )
+            else -> LazyColumn(contentPadding = PaddingValues(bottom = 40.dp), modifier = Modifier.fillMaxSize()) {
+                items(list, key = { "${it.packageName}:${it.id}" }) { shortcut ->
+                    ShortcutRow(shortcut) { onPick(shortcut) }
+                }
+            }
         }
     }
 }

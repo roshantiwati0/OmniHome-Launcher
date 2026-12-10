@@ -84,6 +84,10 @@ import com.omnihome.launcher.data.model.NovaDrawerSearch
 import com.omnihome.launcher.data.model.NovaSort
 import com.omnihome.launcher.data.model.defaultDrawerTabs
 import com.omnihome.launcher.ui.components.AppIconButton
+import com.omnihome.launcher.ui.components.LocalOmniMotion
+import com.omnihome.launcher.ui.components.OmniMotion
+import com.omnihome.launcher.ui.look.AppIconColorClassifier
+import com.omnihome.launcher.ui.look.IconColorGroup
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.FolderIconImage
@@ -253,7 +257,7 @@ private fun AppListRow(app: AppEntry, settings: LauncherSettings, vm: MainViewMo
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { vm.launchApp(app) },
+                onClick = { vm.launchApp(app, bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))
@@ -286,6 +290,7 @@ private fun DrawerAppCell(
             iconSize = iconSize,
             showLabel = showLabel,
             onClick = { vm.launchApp(app) },
+            onClickWithBounds = { rect -> vm.launchApp(app, rect) },
             onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) },
             labelColor = ink
         )
@@ -435,16 +440,25 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
     val tab = tabs.firstOrNull { it.id == tabId } ?: tabs.first()
     val isAllTab = tab.categories.isEmpty() && tab.appKeys.isEmpty()
     val inFolders = remember(nova.drawerFolders) { nova.drawerFolders.flatMap { it.appKeys }.toSet() }
-    val shown = remember(visible, tab, query, nova.drawerSort, inFolders) {
+    var selectedColorGroup by remember { mutableStateOf<IconColorGroup?>(null) }
+    val motion = LocalOmniMotion.current
+    val shown = remember(visible, tab, query, nova.drawerSort, inFolders, selectedColorGroup) {
         if (query.isNotBlank()) {
             rankApps(visible, query)
         } else {
-            val base = if (tab.categories.isEmpty() && tab.appKeys.isEmpty()) visible.filter { it.key !in inFolders }
+            val base0 = if (tab.categories.isEmpty() && tab.appKeys.isEmpty()) visible.filter { it.key !in inFolders }
             else visible.filter { it.category in tab.categories || it.key in tab.appKeys }
+            val base = if (nova.drawerSort == NovaSort.COLOR && selectedColorGroup != null) {
+                base0.filter { AppIconColorClassifier.classify(it) == selectedColorGroup }
+            } else base0
             when (nova.drawerSort) {
                 NovaSort.NAME -> base.sortedBy { it.displayName.lowercase() }
                 NovaSort.MOST_USED -> base.sortedByDescending { it.usageScore }
                 NovaSort.NEWEST -> base.sortedByDescending { it.firstInstallTime }
+                NovaSort.COLOR -> base.sortedWith(
+                    compareBy<AppEntry> { AppIconColorClassifier.classify(it).ordinal }
+                        .thenBy { it.displayName.lowercase() }
+                )
             }
         }
     }
@@ -493,7 +507,7 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
     val anim = nova.drawerAnim
     val enter = remember { Animatable(if (anim == NovaDrawerAnim.NONE) 1f else 0f) }
     LaunchedEffect(Unit) {
-        enter.animateTo(1f, tween(230))
+        enter.animateTo(1f, OmniMotion.sheet(motion))
         if (nova.drawerAutoKeyboard && nova.drawerSearch != NovaDrawerSearch.OFF) {
             delay(60)
             runCatching { searchFocus.requestFocus() }
@@ -653,7 +667,50 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
                             }
                         }
                     }
-                    if (nova.drawerSearch == NovaDrawerSearch.OFF) menuButton()
+                            if (nova.drawerSearch == NovaDrawerSearch.OFF) menuButton()
+                }
+            }
+            if (nova.drawerSort == NovaSort.COLOR && query.isBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp)
+                ) {
+                    val allSelected = selectedColorGroup == null
+                    Text(
+                        text = "All",
+                        color = if (allSelected) Color.Black else ink,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (allSelected) ink else Color(0x22FFFFFF))
+                            .clickable { selectedColorGroup = null }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                    IconColorGroup.entries.forEach { cg ->
+                        val picked = selectedColorGroup == cg
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (picked) Color(cg.swatchHex) else Color(0x22FFFFFF))
+                                .clickable { selectedColorGroup = if (picked) null else cg }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(cg.swatchHex))
+                            )
+                            Text(cg.title, color = if (picked) Color.Black else ink, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1010,6 +1067,7 @@ private fun AppRowGrid(apps: List<AppEntry>, settings: LauncherSettings, vm: Mai
                                 iconSize = 54.dp,
                                 showLabel = true,
                                 onClick = { vm.launchApp(app) },
+                                onClickWithBounds = { rect -> vm.launchApp(app, rect) },
                                 onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
                             )
                         }
@@ -1037,6 +1095,24 @@ fun SearchOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
 
     val visible = remember(apps) { apps.filter { !it.isHidden } }
     val matches = remember(visible, q) { rankApps(visible, q).take(12) }
+    val hiddenMatchCount = remember(apps, q) {
+        if (q.length < 2) 0 else apps.count { it.isHidden && it.displayName.contains(q, ignoreCase = true) }
+    }
+    val shortcutHits by produceState(initialValue = emptyList<com.omnihome.launcher.data.model.ShortcutEntry>(), q, matches) {
+        val trim = q.trim()
+        if (trim.length < 2) {
+            value = emptyList()
+        } else {
+            val found = ArrayList<com.omnihome.launcher.data.model.ShortcutEntry>()
+            val candidates = matches.take(3).ifEmpty { visible.take(3) }
+            for (app in candidates) {
+                val list = vm.loadShortcuts(app)
+                found.addAll(list.filter { it.label.contains(trim, ignoreCase = true) || app.displayName.contains(trim, ignoreCase = true) })
+                if (found.size >= 5) break
+            }
+            value = found.take(5)
+        }
+    }
     val suggestions = remember(visible) {
         val used = visible.filter { it.usageScore > 0 }.sortedByDescending { it.usageScore }.take(8)
         used.ifEmpty { visible.take(8) }
@@ -1086,7 +1162,7 @@ fun SearchOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
 
         LazyColumn(contentPadding = PaddingValues(bottom = 40.dp), modifier = Modifier.fillMaxSize()) {
             if (q.isEmpty()) {
-                item(key = "suggest_title") { SectionTitle(if (iosStyle) "Siri Suggestions" else "Suggested") }
+                item(key = "suggest_title") { SectionTitle(if (iosStyle) "Suggestions" else "Suggested") }
                 item(key = "suggest") { AppRowGrid(suggestions, settings, vm) }
                 if (settings.recentSearches.isNotEmpty()) {
                     item(key = "recent_title") { SectionTitle("Recent searches", "Clear") { vm.clearRecentSearches() } }
@@ -1134,8 +1210,22 @@ fun SearchOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                         }
                     }
                 }
+                if (shortcutHits.isNotEmpty()) {
+                    item(key = "shortcuts_title") { SectionTitle("Shortcuts") }
+                    items(shortcutHits, key = { "sc_${it.packageName}_${it.id}" }) { sc ->
+                        ResultRow(Icons.Rounded.Bolt, sc.label, sc.packageName) { vm.startShortcut(sc) }
+                    }
+                }
+                if (hiddenMatchCount > 0) {
+                    item(key = "hidden_match") {
+                        ResultRow(Icons.Rounded.Lock, "Hidden apps ($hiddenMatchCount match)", "Tap to unlock vault") {
+                            vm.setSearchOpen(false)
+                            vm.requestHiddenVault()
+                        }
+                    }
+                }
                 item(key = "web_title") { SectionTitle("More") }
-                item(key = "web") { ResultRow(Icons.Rounded.Language, "Search the web", "“$q”") { vm.webSearch(q) } }
+                item(key = "web") { ResultRow(Icons.Rounded.Language, "Search ${settings.searchEngine.title}", "“$q”") { vm.webSearch(q) } }
                 item(key = "store") { ResultRow(Icons.Rounded.Shop, "Search Play Store", "“$q”") { vm.playStoreSearch(q) } }
             }
         }

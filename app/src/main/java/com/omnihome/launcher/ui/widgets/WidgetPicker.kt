@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +36,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,6 +101,8 @@ fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
     var style by remember { mutableStateOf(WidgetStyle()) }
     var category by remember { mutableStateOf("All") }
     var editAfter by remember { mutableStateOf(false) }
+    var importingWidget by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     val variants = remember { mutableStateMapOf<ReadyWidgetKind, Int>() }
     val categories = remember { listOf("All") + ReadyWidgetKind.entries.map { it.category }.distinct() }
     val close = { vm.closeWidgetPicker() }
@@ -110,6 +115,13 @@ fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
             variant = variants[kind] ?: 0
         )
         vm.addWidget(widget, spanX, spanY, toToday)
+        vm.closeWidgetPicker()
+        if (editAfter) vm.setEditingWidget(widget.id)
+    }
+
+    fun addImported(widget: WidgetInstance, spanX: Int, spanY: Int) {
+        vm.addWidget(widget, spanX, spanY, toToday)
+        importingWidget = false
         vm.closeWidgetPicker()
         if (editAfter) vm.setEditingWidget(widget.id)
     }
@@ -143,6 +155,13 @@ fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
                                 "Open the editor after adding", editAfter,
                                 "Change colours, font, photo, timed designs and the tap action right away"
                             ) { editAfter = it }
+                            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                SectionCard {
+                                    ClickRow("Paste a shared widget", "Import a built-in widget from an OMNIB1: share code") {
+                                        importingWidget = true
+                                    }
+                                }
+                            }
                         }
                     }
                     items(kinds, key = { it.name }) { kind ->
@@ -235,6 +254,82 @@ fun WidgetPickerOverlay(vm: MainViewModel, settings: LauncherSettings) {
             }
         }
     }
+
+    if (importingWidget) {
+        ImportWidgetDialog(
+            gridMode = gridMode,
+            columns = columns,
+            clipboardText = { clipboard.getText()?.text.orEmpty() },
+            onDismiss = { importingWidget = false },
+            onAdd = { parsed, sx, sy -> addImported(parsed, sx, sy) }
+        )
+    }
+}
+
+@Composable
+private fun ImportWidgetDialog(
+    gridMode: Boolean,
+    columns: Int,
+    clipboardText: () -> String,
+    onDismiss: () -> Unit,
+    onAdd: (WidgetInstance, Int, Int) -> Unit
+) {
+    var raw by remember { mutableStateOf("") }
+    var spanChoice by remember { mutableIntStateOf(1) } // 0 = Small, 1 = Medium, 2 = Large
+    val parsed = remember(raw) { decodeWidgetCode(raw) }
+    val (sx, sy) = when {
+        !gridMode -> columns to 2
+        parsed?.readyKind == ReadyWidgetKind.SEARCH_BAR -> columns to 1
+        spanChoice == 0 -> 2 to 2
+        spanChoice == 2 -> columns to 4
+        else -> columns to 2
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import shared widget") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = raw,
+                    onValueChange = { raw = it },
+                    label = { Text("Paste OMNIB1: share code") },
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(onClick = { raw = clipboardText() }) { Text("Paste from clipboard") }
+                if (parsed != null) {
+                    Text(
+                        "Ready to add: ${parsed.readyKind?.title ?: "Widget"}",
+                        color = Color(0xFF34D399),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (gridMode && parsed.readyKind != ReadyWidgetKind.SEARCH_BAR) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("2×2", "${columns}×2", "${columns}×4").forEachIndexed { idx, label ->
+                                Text(
+                                    label,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (spanChoice == idx) Color(0xFF0A84FF) else Color(0x29FFFFFF))
+                                        .clickable { spanChoice = idx }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                } else if (raw.isNotBlank()) {
+                    Text("Not a valid OMNIB1: widget share code.", color = Color(0xFFF87171), fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { parsed?.let { onAdd(it, sx, sy) } }, enabled = parsed != null) { Text("Import") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
@@ -377,17 +472,40 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
         return
     }
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val apps by vm.apps.collectAsState()
     var draft by remember(id) { mutableStateOf(stored) }
     var ruleId by remember(id) { mutableStateOf<String?>(null) }
     var tab by remember(id) { mutableIntStateOf(0) }
     var subPage by remember(id) { mutableStateOf<String?>(null) }
+    var shortcutPickApp by remember(id) { mutableStateOf<AppEntry?>(null) }
     /** "countdown" or the id of the to-do whose date is being set. */
     var dateFor by remember(id) { mutableStateOf<String?>(null) }
 
     val rule = draft.timedRules.firstOrNull { it.id == ruleId }
     val shown = rule?.widget ?: draft
     val kind = shown.readyKind
+
+    val shortcutAppEntry = remember(apps, shown.tapShortcutPkg) {
+        shown.tapShortcutPkg?.let { pkg -> apps.firstOrNull { it.packageName == pkg } }
+    }
+    val resolvedShortcutLabel by produceState<String?>(
+        initialValue = null,
+        shown.tapShortcutPkg,
+        shown.tapShortcutId,
+        shortcutAppEntry
+    ) {
+        val pkg = shown.tapShortcutPkg
+        val sid = shown.tapShortcutId
+        if (pkg.isNullOrBlank() || sid.isNullOrBlank()) {
+            value = null
+        } else {
+            val entry = shortcutAppEntry
+            val match = if (entry != null) vm.loadShortcuts(entry).firstOrNull { it.id == sid }?.label else null
+            val appName = entry?.displayName ?: pkg
+            value = if (!match.isNullOrBlank()) "$appName • $match" else "$appName • $sid"
+        }
+    }
 
     fun wrap(next: WidgetInstance): WidgetInstance {
         val r = rule ?: return next
@@ -424,12 +542,17 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
 
     // Back closes the open sub page first, then leaves the timed design, then the editor itself
     BackHandler(enabled = subPage != null || rule != null) {
-        if (subPage != null) subPage = null else ruleId = null
+        when {
+            subPage == "shortcut_pick" -> subPage = "shortcut_apps"
+            subPage != null -> subPage = null
+            else -> ruleId = null
+        }
     }
 
     FullSheet(
         title = when {
-            subPage == "apps" -> "Choose an app"
+            subPage == "apps" || subPage == "shortcut_apps" -> "Choose an app"
+            subPage == "shortcut_pick" -> "Choose a shortcut"
             subPage == "cities" -> "Cities"
             rule != null -> "Timed design"
             else -> "Edit widget"
@@ -451,15 +574,63 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
                     .height(shown.listHeight(settings.customWidgyConfigs).coerceAtMost(190.dp))
             ) {
                 // the preview always shows the design being edited, whatever the time is
-                WidgetView(shown.copy(timedRules = emptyList(), tapAction = GestureAction.NONE), vm, Modifier.fillMaxSize())
+                WidgetView(
+                    shown.copy(
+                        timedRules = emptyList(),
+                        tapAction = GestureAction.NONE,
+                        tapUrl = "",
+                        tapShortcutPkg = null,
+                        tapShortcutId = null
+                    ),
+                    vm,
+                    Modifier.fillMaxSize()
+                )
                 TouchShield()
             }
         }
 
         when (subPage) {
             "apps" -> AppChooser(vm) { entry ->
-                commit(shown.copy(tapAction = GestureAction.OPEN_APP, tapPackage = entry.packageName))
+                commit(
+                    shown.copy(
+                        tapAction = GestureAction.OPEN_APP,
+                        tapPackage = entry.packageName,
+                        tapUrl = "",
+                        tapShortcutPkg = null,
+                        tapShortcutId = null
+                    )
+                )
                 subPage = null
+            }
+
+            "shortcut_apps" -> AppChooser(vm) { entry ->
+                shortcutPickApp = entry
+                subPage = "shortcut_pick"
+            }
+
+            "shortcut_pick" -> {
+                val pickApp = shortcutPickApp
+                if (pickApp == null) {
+                    subPage = "shortcut_apps"
+                } else {
+                    ShortcutChooser(
+                        app = pickApp,
+                        vm = vm,
+                        onChooseAnotherApp = { subPage = "shortcut_apps" },
+                        onPick = { shortcut ->
+                            commit(
+                                shown.copy(
+                                    tapAction = GestureAction.NONE,
+                                    tapPackage = null,
+                                    tapUrl = "",
+                                    tapShortcutPkg = shortcut.packageName,
+                                    tapShortcutId = shortcut.id
+                                )
+                            )
+                            subPage = null
+                        }
+                    )
+                }
             }
 
             "cities" -> CityChooser(shown.timeZoneIds) { zone ->
@@ -495,17 +666,38 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     when (current) {
-                        "Design" -> DesignSection(
-                            widget = shown,
-                            settings = settings,
-                            vm = vm,
-                            onChange = { commit(it) },
-                            onStage = { stage(it) },
-                            onSave = { vm.updateWidget(draft) },
-                            onPickDate = { dateFor = it },
-                            onPickPhotos = { photosPicker.launch(arrayOf("image/*")) },
-                            onOpenCities = { subPage = "cities" }
-                        )
+                        "Design" -> {
+                            DesignSection(
+                                widget = shown,
+                                settings = settings,
+                                vm = vm,
+                                onChange = { commit(it) },
+                                onStage = { stage(it) },
+                                onSave = { vm.updateWidget(draft) },
+                                onPickDate = { dateFor = it },
+                                onPickPhotos = { photosPicker.launch(arrayOf("image/*")) },
+                                onOpenCities = { subPage = "cities" }
+                            )
+                            if (rule == null) {
+                                SectionCard("Share") {
+                                    ClickRow("Copy share code", "Copies an OMNIB1: code to your clipboard") {
+                                        clipboard.setText(AnnotatedString(encodeWidgetCode(draft)))
+                                        vm.showToast("Share code copied")
+                                    }
+                                    ClickRow("Share widget code", "Send the OMNIB1: code with another app") {
+                                        val send = Intent(Intent.ACTION_SEND)
+                                            .setType("text/plain")
+                                            .putExtra(Intent.EXTRA_SUBJECT, kind?.title ?: "Widget")
+                                            .putExtra(Intent.EXTRA_TEXT, encodeWidgetCode(draft))
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(send, "Share widget").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         "Look" -> WidgetLookSection(
                             style = shown.style,
@@ -534,8 +726,10 @@ fun WidgetEditorOverlay(vm: MainViewModel, settings: LauncherSettings) {
                             appLabel = shown.tapPackage?.let { pkg ->
                                 apps.firstOrNull { it.packageName == pkg }?.displayName ?: pkg
                             },
+                            shortcutLabel = resolvedShortcutLabel,
                             onChange = { commit(it) },
-                            onChooseApp = { subPage = "apps" }
+                            onChooseApp = { subPage = "apps" },
+                            onChooseShortcut = { subPage = "shortcut_apps" }
                         )
                     }
                     Spacer(Modifier.height(30.dp))
@@ -671,6 +865,17 @@ private fun DesignSection(
 
         ReadyWidgetKind.WEATHER_HOURLY, ReadyWidgetKind.WEATHER_WEEK, ReadyWidgetKind.WEATHER_DETAILS -> SectionCard("Weather") {
             SwitchRow("Fahrenheit", widget.optBool("fahrenheit")) { onChange(widget.withOpt("fahrenheit", it)) }
+            if (kind == ReadyWidgetKind.WEATHER_HOURLY) {
+                Column(Modifier.padding(12.dp)) {
+                    OutlinedTextField(
+                        value = widget.opt("city", ""),
+                        onValueChange = { onChange(widget.withOpt("city", it)) },
+                        label = { Text("Fixed city (empty = my location)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             Text(
                 "Tap the widget on the home screen to refresh it.",
                 color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -729,21 +934,47 @@ private fun DesignSection(
 
         ReadyWidgetKind.NOTES_TODO -> {
             SectionCard("List") {
-                Column(Modifier.padding(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = widget.title, onValueChange = { onChange(widget.copy(title = it)) },
                         label = { Text("Heading (empty shows To-do)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = widget.opt("listId", ""), onValueChange = { onChange(widget.withOpt("listId", it)) },
+                        label = { Text("Separate list tag (empty shows all tasks)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 SwitchRow("Hide finished tasks", widget.optBool("hideDone")) { onChange(widget.withOpt("hideDone", it)) }
-                if (settings.todoItems.any { it.done }) {
+                val activeListId = widget.opt("listId", "").trim()
+                if (settings.todoItems.any { it.done && (activeListId.isEmpty() || it.listId == activeListId) }) {
                     ClickRow("Delete finished tasks") {
-                        vm.updateSettings { s -> s.copy(todoItems = s.todoItems.filterNot { it.done }) }
+                        vm.updateSettings { s ->
+                            s.copy(todoItems = s.todoItems.filterNot { it.done && (activeListId.isEmpty() || it.listId == activeListId) })
+                        }
                     }
                 }
             }
-            SectionCard("Due dates") {
-                val open = settings.todoItems.filter { !it.done }
+            SectionCard("Due dates & reminders") {
+                val activeListId = widget.opt("listId", "").trim()
+                val open = settings.todoItems.filter { !it.done && (activeListId.isEmpty() || it.listId == activeListId) }
+                var quickText by remember { mutableStateOf("") }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    OutlinedTextField(
+                        value = quickText, onValueChange = { quickText = it },
+                        label = { Text("New task with 1h reminder") }, singleLine = true, modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = {
+                        if (quickText.isNotBlank()) {
+                            vm.addTodoToList(
+                                text = quickText,
+                                listId = activeListId,
+                                reminderAtMillis = System.currentTimeMillis() + 3_600_000L
+                            )
+                            quickText = ""
+                        }
+                    }) { Text("Remind") }
+                }
                 if (open.isEmpty()) {
                     Text(
                         "No open tasks. Add one with + on the widget.",

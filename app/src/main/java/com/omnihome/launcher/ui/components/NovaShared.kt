@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
+import com.omnihome.launcher.data.model.ShortcutEntry
 import com.omnihome.launcher.data.model.AppEntry
 import com.omnihome.launcher.data.model.DOCK_PAGE
 import com.omnihome.launcher.data.model.DrawerTab
@@ -207,6 +208,15 @@ fun MainViewModel.novaRun(binding: NovaBinding, context: Context, goDefaultPage:
             NovaAction.ASSISTANT -> runCatching {
                 context.startActivity(Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }.onFailure { showToast("No assistant app found") }
+        }
+        !binding.shortcutPkg.isNullOrBlank() && !binding.shortcutId.isNullOrBlank() -> {
+            val sc = ShortcutEntry(
+                packageName = binding.shortcutPkg,
+                id = binding.shortcutId,
+                label = binding.shortcutLabel ?: "",
+                icon = null
+            )
+            startShortcut(sc)
         }
         binding.action == GestureAction.OPEN_APP -> binding.appKey?.let { launchKey(it) }
         else -> executeGesture(binding.action)

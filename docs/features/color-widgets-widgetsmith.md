@@ -5,8 +5,7 @@ including their paid features. Everything here is free in OmniHome.
 
 Status words: **Done** = works now. **Partly** = works with a limit, see the note. **Missing** = not built.
 
-The code has not been built or run on a phone since these changes. "Done" means the code is written
-and wired up, not that it was tested on a device.
+Compiled and JVM unit-tested via Gradle (`LauncherCoreTest`). Live device/emulator UI testing is still pending.
 
 Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 (`ReadyMadeWidgets.kt`, `MoreWidgets.kt`, `WidgetData.kt`, `WidgetPicker.kt`, `WidgetEditorParts.kt`).
@@ -15,9 +14,9 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 
 | Feature | Premium? | Status | Note |
 |---|---|---|---|
-| Digital clock | No | Done | 5 designs: classic, stacked, bold, with seconds, time only |
+| Digital clock | No | Done | 6 designs: classic, stacked, bold, with seconds, time only, dot matrix. |
 | Analog clock, several faces | Some faces paid | Done | 6 faces: classic, minimal, numbers, roman, dots, bold. Second hand on/off |
-| Flip clock | Paid | Partly | Shows flip cards. No flip animation |
+| Flip clock | Paid | Done | 3D split-flap `rotationX` flip animation on hour/minute changes; respects Reduce Motion |
 | Word clock | Paid | Done | Time written in words |
 | World clock | Paid | Done | List or dial design. Search every time zone, up to 8 cities |
 | Date | No | Done | 4 designs: day card, long date, week strip, day of year |
@@ -35,12 +34,12 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 | Weather details | Paid | Done | Feels like, humidity, wind, rain chance, UV, pressure |
 | Air quality | Paid | Done | US AQI. Hidden where the service has no reading |
 | Celsius / Fahrenheit | No | Done | Per widget |
-| Choose a fixed city for weather | Paid | Missing | Weather always uses the phone's location |
+| Choose a fixed city for weather | Paid | Done | Optional `Fixed city` field on Today weather widget via Open-Meteo geocoding. |
 | Weather radar / maps | Paid | Missing | |
 | Tides | Paid | Missing | No free data source |
 | Sunrise and sunset | Paid | Done | Worked out on the phone. Arc design or list with twilight and golden hour |
 | Moon phase | Paid | Done | Worked out on the phone. Name, percent lit, days to full and new moon |
-| Moonrise and moonset times | Paid | Missing | |
+| Moonrise and moonset times | Paid | Done | Offline lunar ephemeris computes local Rise & Set beside phase and illumination |
 | Stars / planets | Paid | Missing | |
 | Photo | No | Done | Fill or show whole photo |
 | Photo album slideshow | Paid | Done | Up to 30 photos, speed 4 s to 1 hour, shuffle, tap for next |
@@ -51,11 +50,11 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 | Distance and energy | Paid | Partly | Estimated from steps, and labelled as estimates |
 | Activity rings | Paid | Partly | 3 rings: steps, distance, energy. Distance and energy are estimates |
 | Heart rate, sleep, workouts | Paid | Missing | Needs Health Connect, not added |
-| Step history chart (week) | Paid | Missing | Only today's steps are stored |
+| Step history chart (week) | Paid | Done | `Weekly` variant on Step counter widget using daily stored step totals. |
 | Reminders / to-do | No | Done | Tick, add, delete, hide finished, own heading |
 | Reminder due dates | No | Done | Set in the editor. Overdue shows in red |
-| Reminder alerts (notifications) | No | Missing | Due dates are shown only, no alarm |
-| Several separate lists | No | Missing | All to-do widgets share one list |
+| Reminder alerts (notifications) | No | Done | Tasks with scheduled reminders fire local notifications (`TodoReminderReceiver`). |
+| Several separate lists | No | Done | Optional `listId` tag scopes each to-do widget and `+` additions. |
 | Note | No | Done | Tap to edit |
 | Quotes | No | Done | 23 built-in, or your own list. New one each day or hour |
 | Custom text | No | Done | Heading, text, alignment, size |
@@ -72,7 +71,7 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 | Widgets adapt to their size | No | Done | Text and rings scale, rows are dropped when there is no room |
 | Extra large size | Paid | Partly | Any size can be set by resizing on the grid, there is no fourth button |
 | Add to Today view / widget page / list | No | Done | Depends on the launcher style |
-| Duplicate a widget | No | Partly | In list styles (menu > Duplicate). Not in the grid menu, that file belongs to another area |
+| Duplicate a widget | No | Done | Menu > Duplicate in desktop grid (Grid/iOS) and list styles |
 | Change the widget type later | No | Done | Editor > Design > Widget type |
 | Lock screen widgets | Paid | Missing | A launcher cannot draw on the Android lock screen |
 
@@ -92,8 +91,8 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 | Text size | No | Done | 70% to 140% |
 | Border width and colour | Paid | Done | |
 | Corner radius | No | Done | 0 to 48 |
-| Shadow / glow on text | Paid | Missing | |
-| Text alignment | No | Partly | Only in the Custom text widget |
+| Shadow / glow on text | Paid | Done | `WidgetStyle.textShadow` toggle in Look editor and rendered across widgets |
+| Text alignment | No | Done | `WidgetStyle.textAlign` (Left / Centre / Right) in Look editor and built-in widgets |
 | Live preview while editing | No | Done | |
 
 ## Themes and gallery
@@ -107,7 +106,7 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 | Pick the design before adding | No | Done | Design pills under each preview |
 | Filter the list by kind | No | Done | Clock, Calendar, Weather, Health and so on |
 | Online gallery of community widgets | Paid | Missing | No server |
-| Share / import a widget design | Paid | Missing | |
+| Share / import a widget design | Paid | Done | Single-widget `OMNIB1:` copy/share code and Paste-to-import dialog |
 | Full home-screen themes (wallpaper + icons + widgets in one tap) | Paid | Missing | Launcher theme packs exist elsewhere in settings, they do not restyle these widgets |
 | Icon themes (custom app icons) | Paid | Missing | Not part of this area. The launcher supports icon packs and custom icons per app in its own settings |
 
@@ -120,7 +119,7 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 | Days of the week | Paid | Done | Tap the day circles |
 | Timed design can be a different widget type | Paid | Done | Full editor for each timed design (type, design, look, tap) |
 | Turn a timed design on or off | Paid | Done | |
-| Switch by weather or location | Paid | Missing | Time and weekday only |
+| Switch by weather or location | Paid | Partly | Timed rules can trigger on weather (`Rain`, `Clear`, `Cloudy`, `Cold <=10°C`, `Hot >=30°C`). No geofence |
 
 ## Tap action
 
@@ -128,7 +127,7 @@ Where the code is: `app/src/main/java/com/omnihome/launcher/ui/widgets/`
 |---|---|---|---|
 | Tap opens an app | Paid | Done | Editor > Tap > Open an app, with app search |
 | Tap runs a launcher action | Paid | Done | Search, drawer, Control Center, flashlight, lock, and others |
-| Tap opens a web link or shortcut | Paid | Missing | |
+| Tap opens a web link or shortcut | Paid | Done | Editor > Tap > Open web URL and Open app shortcut picker |
 | Widget's own taps | No | Done | Tick a task, next photo, refresh weather, music buttons, open calendar |
 
 ## Rules kept

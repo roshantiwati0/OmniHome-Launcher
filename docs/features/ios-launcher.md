@@ -2,7 +2,7 @@
 
 What an iPhone-style launcher offers, and what the iOS style of OmniHome does today.
 "Premium" means the feature is normally paid in such launchers. Here everything is free.
-The code has not been built or run on a phone yet, so "Done" means written, not tested.
+Compiled and JVM unit-tested via Gradle (`LauncherCoreTest`). Needs live device/emulator UI verification.
 
 Status: Done = written and wired. Partly = works with a limit (see note). Missing = not there.
 
@@ -20,13 +20,13 @@ Status: Done = written and wired. Partly = works with a limit (see note). Missin
 | Grid size (columns, rows) | Yes | Done | Settings, Home |
 | Notification badges (number or dot) | No | Done | Needs notification access |
 | Icon packs | Yes | Done | Settings, Look |
-| Tinted or dark icons | Yes | Missing | Icons are drawn by the shared grid |
+| Tinted or dark icons | Yes | Done | Shared Settings > Look > Icon look (Original, Monochrome, Tinted, Clear Glass). |
 | Rename app, change its icon | Yes | Done | Hold app, Edit |
 | Hide apps, lock apps with PIN or fingerprint | Yes | Done | |
 | Wallpaper moves with pages | No | Done | |
 | Double tap to lock, pinch and two-finger gestures | Yes | Done | Settings, Gestures |
-| Status bar in iPhone look | Yes | Missing | |
-| Landscape home screen | No | Missing | Launcher is portrait only |
+| Status bar in iPhone look | Yes | Done | Optional `Custom status bar` in iOS settings with live time, real network/battery, hidden during edit mode |
+| Landscape home screen | No | Partly | Shared Settings > Extras > Landscape home screen unlocks rotation. |
 
 ## Edit (jiggle) mode
 
@@ -39,7 +39,7 @@ Status: Done = written and wired. Partly = works with a limit (see note). Missin
 | Edit menu: Add Widget, Customize, Edit Pages, Wallpaper | No | Done | New |
 | Customize sheet (icon size, appearance, names, dots) | Yes | Done | New |
 | Edit Pages: see all pages, jump, reorder, delete, add | Yes | Done | New. Tap the dots in edit mode too |
-| Hide a page without deleting it | Yes | Missing | |
+| Hide a page without deleting it | Yes | Done | Toggle `Visible`/`Hidden` per page inside Edit Pages plus Settings > Extras > Hidden Home Pages |
 | Back closes one thing at a time | No | Done | Menu, sheet, pages, then edit mode |
 
 ## Folders
@@ -49,7 +49,7 @@ Status: Done = written and wired. Partly = works with a limit (see note). Missin
 | Folder icon with 3 x 3 preview | No | Done | |
 | Open folder with blurred backdrop | No | Done | Blur needs Android 12 or newer |
 | Rename, remove apps, ungroup | No | Done | |
-| Paged folder grid | No | Missing | The folder scrolls as one grid. Folder screen is shared code |
+| Paged folder grid | No | Done | Folders with >9 apps paginate horizontally inside the shared `FolderOverlay`. |
 | Badge total on folder | No | Done | |
 
 ## Widgets
@@ -173,6 +173,6 @@ Status: Done = written and wired. Partly = works with a limit (see note). Missin
 | Feature | Premium? | Status | Note |
 |---|---|---|---|
 | Wallpaper picker | Some | Done | New. 12 colour wallpapers drawn in code, own photo, or phone's picker; Home, Lock or both |
-| Light, dark or automatic panels | Yes | Partly | New. Changes Control Center and the opened App Library category. Notification Center, folder, search and dock keep one look |
+| Light, dark or automatic panels | Yes | Done | Shared Settings > Look > Appearance (`Light`, `Dark`, `Auto`) + Liquid Glass across sheets and panels. |
 | Darken wallpaper, blur strength | Yes | Done | Settings, Look |
 | Backup and restore | Yes | Done | New options are saved in the same file |

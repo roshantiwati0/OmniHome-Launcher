@@ -29,6 +29,7 @@ import com.omnihome.launcher.data.model.IosAppearance
 import com.omnihome.launcher.data.model.IosIconSize
 import com.omnihome.launcher.data.model.IosOptions
 import com.omnihome.launcher.data.model.LauncherSettings
+import com.omnihome.launcher.data.model.NovaScrollEffect
 import com.omnihome.launcher.ui.components.AssistiveAction
 import com.omnihome.launcher.ui.components.CcControl
 import com.omnihome.launcher.ui.components.ChoiceRow
@@ -148,9 +149,14 @@ fun IosSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
     if (settings.homeMode == HomeMode.IOS) {
         SectionCard("iOS home screen") {
             ChoiceRow("Icon size", IosIconSize.entries, o.iconSize, { it.title }) { v -> set { it.copy(iconSize = v) } }
+            ChoiceRow("Page turn effect", NovaScrollEffect.entries, o.pageEffect, { it.title }) { v -> set { it.copy(pageEffect = v) } }
             ChoiceRow("Appearance of panels", IosAppearance.entries, o.appearance, { it.title }) { v -> set { it.copy(appearance = v) } }
+            ChoiceRow("Page transition", NovaScrollEffect.entries, o.pageEffect, { it.title }) { v -> set { it.copy(pageEffect = v) } }
             SwitchRow("Hide app names", o.hideLabels, "Large icons never show names") { on -> set { it.copy(hideLabels = on) } }
             SwitchRow("Hide page dots", o.hidePageDots) { on -> set { it.copy(hidePageDots = on) } }
+            SwitchRow("Custom status bar", o.iosStatusBar, "Clock, network and battery bar at the top") { on ->
+                set { it.copy(iosStatusBar = on) }
+            }
             SwitchRow("Search button above the dock", o.showSearchPill) { on -> set { it.copy(showSearchPill = on) } }
             SwitchRow("Today view", o.showTodayView, "The page left of the first home page") { on -> set { it.copy(showTodayView = on) } }
             SwitchRow("Suggested apps in Today view", o.todayShowSuggestions) { on -> set { it.copy(todayShowSuggestions = on) } }

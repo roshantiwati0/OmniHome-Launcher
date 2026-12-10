@@ -2,12 +2,17 @@ package com.omnihome.launcher.ui.widgets
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.net.Uri
+import android.os.Build
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -16,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -32,13 +38,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,12 +65,18 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.*
 import com.omnihome.launcher.services.OmniNotificationListenerService
+import com.omnihome.launcher.ui.components.LocalOmniMotion
+import com.omnihome.launcher.ui.components.OmniMotion
+import com.omnihome.launcher.ui.look.DotMatrixTimeText
+import com.omnihome.launcher.ui.look.omniLiquidGlass
+import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -75,6 +93,26 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 val LocalWidgetAccent = compositionLocalOf { Color(0xFF22D3EE) }
+val LocalWidgetFont = compositionLocalOf { WidgetFont.DEFAULT }
+val LocalWidgetTextAlign = compositionLocalOf { WidgyTextAlign.CENTER }
+
+internal fun widgetHorizontalAlignment(align: WidgyTextAlign): Alignment.Horizontal = when (align) {
+    WidgyTextAlign.LEFT -> Alignment.Start
+    WidgyTextAlign.CENTER -> Alignment.CenterHorizontally
+    WidgyTextAlign.RIGHT -> Alignment.End
+}
+
+internal fun widgetBoxAlignment(align: WidgyTextAlign): Alignment = when (align) {
+    WidgyTextAlign.LEFT -> Alignment.CenterStart
+    WidgyTextAlign.CENTER -> Alignment.Center
+    WidgyTextAlign.RIGHT -> Alignment.CenterEnd
+}
+
+internal fun widgetTextAlign(align: WidgyTextAlign): TextAlign = when (align) {
+    WidgyTextAlign.LEFT -> TextAlign.Start
+    WidgyTextAlign.CENTER -> TextAlign.Center
+    WidgyTextAlign.RIGHT -> TextAlign.End
+}
 
 private fun systemFont(name: String): FontFamily =
     runCatching { FontFamily(Typeface.create(name, Typeface.NORMAL)) }.getOrDefault(FontFamily.Default)
@@ -92,16 +130,21 @@ fun widgetFontFamily(font: WidgetFont): FontFamily = when (font) {
     WidgetFont.CASUAL -> systemFont("casual")
     WidgetFont.SMALL_CAPS -> systemFont("sans-serif-smallcaps")
     WidgetFont.SERIF_MONO -> systemFont("serif-monospace")
+    WidgetFont.DOT_MATRIX -> FontFamily.Monospace
 }
 
 @Composable
 fun widgetBackground(style: WidgetStyle, shape: androidx.compose.ui.graphics.Shape): Modifier {
     val tokens = LocalOmniTokens.current
+    val liquid = LocalOmniLiquidGlass.current
     val a = style.opacity.coerceIn(0f, 1f)
     return when (style.background) {
-        WidgetBackground.GLASS -> Modifier
-            .background(tokens.glassSurface.copy(alpha = tokens.glassSurface.alpha * a))
-            .border(1.dp, tokens.glassStroke, shape)
+        WidgetBackground.GLASS -> Modifier.omniLiquidGlass(
+            shape = shape,
+            tokens = tokens,
+            liquidGlass = liquid,
+            surfaceAlpha = (tokens.glassSurface.alpha * a).coerceIn(0.08f, 0.92f)
+        )
         WidgetBackground.SOLID -> Modifier.background(Color(style.colorA).copy(alpha = a))
         WidgetBackground.GRADIENT -> {
             val from = Color(style.colorA).copy(alpha = a)
@@ -139,21 +182,34 @@ fun WidgetFrame(
 ) {
     val shape = RoundedCornerShape(corner)
     val density = LocalDensity.current
+    val textShadow = if (style.textShadow) {
+        Shadow(
+            color = Color(0xB3000000),
+            offset = Offset(0f, with(density) { 1.5.dp.toPx() }),
+            blurRadius = with(density) { 4.dp.toPx() }
+        )
+    } else null
     Box(
         modifier = modifier
             .clip(shape)
             .then(widgetBackground(style, shape))
     ) {
         if (style.background == WidgetBackground.PHOTO && style.backgroundPhotoUri != null) {
+            val blurModifier = if (style.photoBlurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(style.photoBlurDp.dp)
+            } else Modifier
+            val fallbackDim = if (style.photoBlurDp > 0.5f && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                (style.photoBlurDp / 120f).coerceIn(0f, 0.2f)
+            } else 0f
             AsyncImage(
                 model = style.backgroundPhotoUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()
-                    .then(if (style.photoBlurDp > 0.5f) Modifier.blur(style.photoBlurDp.dp) else Modifier)
+                    .then(blurModifier)
             )
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = style.photoDim.coerceIn(0f, 0.9f))))
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = (style.photoDim + fallbackDim).coerceIn(0f, 0.9f))))
         }
         if (style.tintStrength > 0.01f) {
             Box(Modifier.matchParentSize().background(Color(style.tintColor).copy(alpha = style.tintStrength.coerceIn(0f, 0.9f))))
@@ -163,8 +219,14 @@ fun WidgetFrame(
         }
         CompositionLocalProvider(
             LocalContentColor provides Color(style.textColor),
-            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = widgetFontFamily(style.font)),
+            LocalTextStyle provides LocalTextStyle.current.copy(
+                fontFamily = widgetFontFamily(style.font),
+                shadow = textShadow,
+                textAlign = widgetTextAlign(style.textAlign)
+            ),
             LocalWidgetAccent provides Color(style.accentColor),
+            LocalWidgetFont provides style.font,
+            LocalWidgetTextAlign provides style.textAlign,
             LocalDensity provides Density(density.density, density.fontScale * style.textScale.coerceIn(0.6f, 1.6f))
         ) {
             Box(
@@ -228,11 +290,15 @@ fun WidgetInstance.listHeight(configs: List<WidgyWidgetConfig>): Dp {
 @Composable
 fun ReadyWidget(widget: WidgetInstance, vm: MainViewModel, modifier: Modifier = Modifier) {
     val t by vm.telemetry.collectAsState()
-    // a timed widget shows another design while its time window is open
-    val w = if (widget.timedRules.isEmpty()) widget else widget.activeDesign(t.hours * 60 + t.minutes, isoDayOfWeekNow())
+    val context = LocalContext.current
+    // a timed/weather widget shows another design while its rule matches
+    val w = if (widget.timedRules.isEmpty()) widget else widget.activeDesign(t.hours * 60 + t.minutes, isoDayOfWeekNow(), t)
     val kind = w.readyKind ?: return
     val timedActive = w !== widget
     val openEditor = { vm.setEditingWidget(widget.id) }
+    val hasUrl = w.tapUrl.isNotBlank()
+    val hasShortcut = !w.tapShortcutPkg.isNullOrBlank() && !w.tapShortcutId.isNullOrBlank()
+    val hasTapOverride = hasUrl || hasShortcut || w.tapAction != GestureAction.NONE
     Box(modifier) {
         when (kind) {
             ReadyWidgetKind.SEARCH_BAR -> SearchBarWidget(w.style, Modifier.fillMaxSize()) { vm.setSearchOpen(true) }
@@ -271,13 +337,31 @@ fun ReadyWidget(widget: WidgetInstance, vm: MainViewModel, modifier: Modifier = 
                 }
             }
         }
-        if (w.tapAction != GestureAction.NONE) {
+        if (hasTapOverride) {
             // a tap action takes the whole widget, so taps no longer reach the buttons inside it
             Box(
                 Modifier
                     .matchParentSize()
                     .clip(RoundedCornerShape(w.style.cornerRadiusDp.coerceIn(0f, 60f).dp))
-                    .clickable { vm.runWidgetAction(w.tapAction, w.tapPackage) }
+                    .clickable {
+                        when {
+                            hasUrl -> {
+                                val trimmed = w.tapUrl.trim()
+                                val url = if (trimmed.contains(":")) trimmed else "https://$trimmed"
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.onFailure { vm.showToast("Could not open link") }
+                            }
+                            hasShortcut -> {
+                                val pkg = w.tapShortcutPkg ?: return@clickable
+                                val sid = w.tapShortcutId ?: return@clickable
+                                vm.startShortcut(ShortcutEntry(packageName = pkg, id = sid, label = "", icon = null))
+                            }
+                            else -> vm.runWidgetAction(w.tapAction, w.tapPackage)
+                        }
+                    }
             )
         }
     }
@@ -338,7 +422,16 @@ private fun SearchBarWidget(style: WidgetStyle, modifier: Modifier, onClick: () 
                 fontSize = 15.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontFamily = widgetFontFamily(style.font)
+                fontFamily = widgetFontFamily(style.font),
+                style = if (style.textShadow) {
+                    LocalTextStyle.current.copy(
+                        shadow = Shadow(
+                            color = Color(0xB3000000),
+                            offset = Offset(0f, with(LocalDensity.current) { 1.5.dp.toPx() }),
+                            blurRadius = with(LocalDensity.current) { 4.dp.toPx() }
+                        )
+                    )
+                } else LocalTextStyle.current
             )
         }
     }
@@ -350,21 +443,44 @@ private fun SearchBarWidget(style: WidgetStyle, modifier: Modifier, onClick: () 
 private fun DigitalClockWidget(t: SystemTelemetry, variant: Int) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    val align = LocalWidgetTextAlign.current
+    val hAlign = widgetHorizontalAlignment(align)
+    val isDotMatrix = LocalWidgetFont.current == WidgetFont.DOT_MATRIX
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = widgetBoxAlignment(align)) {
         val w = maxWidth.value
         val h = maxHeight.value
+        if (isDotMatrix && variant != 3) {
+            val dotDp = (minOf(w / 28f, h / 11f)).coerceIn(3f, 9f).dp
+            Column(horizontalAlignment = hAlign) {
+                DotMatrixTimeText(
+                    text = t.timeText,
+                    dotSize = dotDp,
+                    color = fg
+                )
+                if (variant != 4) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        listOf(t.amPm, t.dateText).filter { it.isNotBlank() }.joinToString("  •  "),
+                        fontSize = 11.sp,
+                        color = accent,
+                        maxLines = 1
+                    )
+                }
+            }
+            return@BoxWithConstraints
+        }
         when (variant) {
             1 -> {
                 val parts = t.timeText.split(":")
                 val big = minOf(w * 0.5f, h * 0.4f).coerceIn(24f, 92f)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = hAlign) {
                     Text(parts.getOrNull(0) ?: "--", fontSize = big.sp, lineHeight = (big * 0.98f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(parts.getOrNull(1) ?: "--", fontSize = big.sp, lineHeight = (big * 0.98f).sp, fontWeight = FontWeight.Light, color = accent, maxLines = 1)
                 }
             }
             2 -> {
                 val big = minOf(w / 3.2f, h * 0.48f).coerceIn(26f, 80f)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = hAlign) {
                     Text(t.dayOfWeek.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
                     Text(t.timeText, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Black, maxLines = 1)
                     Text(
@@ -380,7 +496,7 @@ private fun DigitalClockWidget(t: SystemTelemetry, variant: Int) {
                     now.format(DateTimeFormatter.ofPattern(if (is24) "HH:mm:ss" else "h:mm:ss", Locale.getDefault()))
                 }
                 val big = minOf(w / 4.8f, h * 0.45f).coerceIn(20f, 64f)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = hAlign) {
                     Text(text, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     Text(
                         listOf(t.amPm, t.dateText).filter { it.isNotBlank() }.joinToString("  •  "),
@@ -397,9 +513,12 @@ private fun DigitalClockWidget(t: SystemTelemetry, variant: Int) {
                     }
                 }
             }
+            5 -> {
+                DotMatrixClockContent(timeText = t.timeText, amPm = t.amPm, dateText = t.dateText, fg = fg, accent = accent)
+            }
             else -> {
                 val big = minOf(w / 3.4f, h * 0.5f).coerceIn(26f, 76f)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = hAlign) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(t.timeText, fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Light, maxLines = 1)
                         if (t.amPm.isNotBlank()) {
@@ -419,35 +538,102 @@ private fun DigitalClockWidget(t: SystemTelemetry, variant: Int) {
     }
 }
 
+private val DotMatrixGlyphs: Map<Char, IntArray> = mapOf(
+    '0' to intArrayOf(0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110),
+    '1' to intArrayOf(0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
+    '2' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111),
+    '3' to intArrayOf(0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110),
+    '4' to intArrayOf(0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010),
+    '5' to intArrayOf(0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110),
+    '6' to intArrayOf(0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110),
+    '7' to intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000),
+    '8' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110),
+    '9' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110),
+    ':' to intArrayOf(0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000),
+    '-' to intArrayOf(0b00000, 0b00000, 0b00000, 0b01110, 0b00000, 0b00000, 0b00000)
+)
+
+@Composable
+private fun DotMatrixClockContent(
+    timeText: String,
+    amPm: String,
+    dateText: String,
+    fg: Color,
+    accent: Color
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val chars = timeText.trim()
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .weight(1f, fill = false)
+                .heightIn(min = 40.dp, max = 96.dp)
+        ) {
+            if (chars.isEmpty()) return@Canvas
+            val colsPerChar = 5
+            val gapCols = 1
+            val totalCols = chars.length * colsPerChar + (chars.length - 1) * gapCols
+            val step = minOf(size.width / totalCols.coerceAtLeast(1), size.height / 7f)
+            val radius = step * 0.36f
+            val totalW = totalCols * step
+            val totalH = 7f * step
+            val startX = (size.width - totalW) / 2f
+            val startY = (size.height - totalH) / 2f
+            var colOffset = 0
+            chars.forEach { ch ->
+                val mask = DotMatrixGlyphs[ch] ?: IntArray(7)
+                val isColon = ch == ':'
+                for (r in 0 until 7) {
+                    for (c in 0 until colsPerChar) {
+                        val lit = (mask[r] and (1 shl (colsPerChar - 1 - c))) != 0
+                        val dotColor = when {
+                            lit && isColon -> accent
+                            lit -> fg
+                            else -> fg.copy(alpha = 0.12f)
+                        }
+                        drawCircle(
+                            color = dotColor,
+                            radius = radius,
+                            center = Offset(
+                                startX + (colOffset + c + 0.5f) * step,
+                                startY + (r + 0.5f) * step
+                            )
+                        )
+                    }
+                }
+                colOffset += colsPerChar + gapCols
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            listOf(amPm, dateText).filter { it.isNotBlank() }.joinToString("  •  "),
+            fontSize = 11.sp,
+            color = fg.copy(alpha = 0.78f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @Composable
 private fun FlipClockWidget(t: SystemTelemetry) {
     val fg = LocalContentColor.current
     val parts = t.timeText.split(":")
     val hh = parts.getOrNull(0)?.padStart(2, '0') ?: "--"
-    val mm = parts.getOrNull(1) ?: "--"
+    val mm = parts.getOrNull(1)?.padStart(2, '0') ?: "--"
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val cardH = minOf(maxHeight * 0.8f, maxWidth * 0.42f)
+        val cardW = cardH * 1.05f
         val font = (cardH.value * 0.62f).sp
         val roomForDate = maxHeight > 110.dp
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(hh, mm).forEach { digits ->
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(width = cardH * 1.05f, height = cardH)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xE6101114))
-                    ) {
-                        Text(digits, fontSize = font, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(1.5.dp)
-                                .background(Color(0xFF000000))
-                        )
-                    }
-                }
+                FlipClockCard(digits = hh, cardW = cardW, cardH = cardH, fontSize = font, fg = fg)
+                FlipClockCard(digits = mm, cardW = cardW, cardH = cardH, fontSize = font, fg = fg)
             }
             if (t.amPm.isNotBlank() && roomForDate) {
                 Text(
@@ -459,6 +645,146 @@ private fun FlipClockWidget(t: SystemTelemetry) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FlipClockHalf(
+    digits: String,
+    fontSize: TextUnit,
+    fg: Color,
+    cardColor: Color,
+    shape: Shape,
+    shadeAlpha: Float = 0f,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(cardColor)
+    ) {
+        Text(digits, fontSize = fontSize, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+        if (shadeAlpha > 0.005f) {
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = shadeAlpha.coerceIn(0f, 0.7f))))
+        }
+    }
+}
+
+@Composable
+private fun FlipClockCard(
+    digits: String,
+    cardW: Dp,
+    cardH: Dp,
+    fontSize: TextUnit,
+    fg: Color
+) {
+    val motion = LocalOmniMotion.current
+    val cornerPx = with(LocalDensity.current) { 14.dp.toPx() }
+    val cardColor = Color(0xE6101114)
+
+    var currentDigits by remember { mutableStateOf(digits) }
+    var previousDigits by remember { mutableStateOf(digits) }
+    val flipAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(digits, motion.reduceMotion) {
+        if (digits != currentDigits) {
+            previousDigits = currentDigits
+            currentDigits = digits
+            if (motion.reduceMotion) {
+                flipAnim.snapTo(1f)
+            } else {
+                flipAnim.snapTo(0f)
+                flipAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = OmniMotion.durationMs(motion, 480),
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            }
+        }
+    }
+
+    val topHalfShape = remember(cornerPx) {
+        GenericShape { size, _ ->
+            addRoundRect(
+                RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = size.width,
+                    bottom = size.height / 2f,
+                    topLeftCornerRadius = CornerRadius(cornerPx, cornerPx),
+                    topRightCornerRadius = CornerRadius(cornerPx, cornerPx)
+                )
+            )
+        }
+    }
+    val bottomHalfShape = remember(cornerPx) {
+        GenericShape { size, _ ->
+            addRoundRect(
+                RoundRect(
+                    left = 0f,
+                    top = size.height / 2f,
+                    right = size.width,
+                    bottom = size.height,
+                    bottomLeftCornerRadius = CornerRadius(cornerPx, cornerPx),
+                    bottomRightCornerRadius = CornerRadius(cornerPx, cornerPx)
+                )
+            )
+        }
+    }
+
+    val progress = flipAnim.value
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(width = cardW, height = cardH)
+    ) {
+        // Static top shows the incoming value; static bottom holds the outgoing value until phase 2 finishes
+        FlipClockHalf(currentDigits, fontSize, fg, cardColor, topHalfShape)
+        FlipClockHalf(if (progress < 1f) previousDigits else currentDigits, fontSize, fg, cardColor, bottomHalfShape)
+
+        if (progress < 1f) {
+            if (progress <= 0.5f) {
+                val phase = (progress * 2f).coerceIn(0f, 1f)
+                FlipClockHalf(
+                    digits = previousDigits,
+                    fontSize = fontSize,
+                    fg = fg,
+                    cardColor = cardColor,
+                    shape = topHalfShape,
+                    shadeAlpha = 0.38f * phase,
+                    modifier = Modifier.graphicsLayer {
+                        rotationX = -90f * phase
+                        cameraDistance = 12f * density
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+                )
+            } else {
+                val phase = ((progress - 0.5f) * 2f).coerceIn(0f, 1f)
+                FlipClockHalf(
+                    digits = currentDigits,
+                    fontSize = fontSize,
+                    fg = fg,
+                    cardColor = cardColor,
+                    shape = bottomHalfShape,
+                    shadeAlpha = 0.38f * (1f - phase),
+                    modifier = Modifier.graphicsLayer {
+                        rotationX = 90f * (1f - phase)
+                        cameraDistance = 12f * density
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+                )
+            }
+        }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.5.dp)
+                .background(Color(0xFF000000))
+        )
     }
 }
 
@@ -600,16 +926,18 @@ fun timeInWords(hours24: Int, minutes: Int): String {
 private fun WordClockWidget(t: SystemTelemetry) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-        Text("It's", fontSize = 15.sp, color = fg.copy(alpha = 0.7f))
+    val hAlign = widgetHorizontalAlignment(LocalWidgetTextAlign.current)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = hAlign) {
+        Text("It's", fontSize = 15.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth())
         Text(
             timeInWords(t.hours, t.minutes),
             fontSize = 26.sp,
             lineHeight = 30.sp,
             fontWeight = FontWeight.SemiBold,
-            color = accent
+            color = accent,
+            modifier = Modifier.fillMaxWidth()
         )
-        Text(t.dateText, fontSize = 12.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.padding(top = 4.dp))
+        Text(t.dateText, fontSize = 12.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
     }
 }
 
@@ -673,12 +1001,14 @@ private fun WorldClockWidget(t: SystemTelemetry, widget: WidgetInstance) {
 private fun DateWidget(t: SystemTelemetry, variant: Int) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
+    val align = LocalWidgetTextAlign.current
+    val hAlign = widgetHorizontalAlignment(align)
     val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = widgetBoxAlignment(align)) {
         val w = maxWidth.value
         val h = maxHeight.value
         when (variant) {
-            1 -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+            1 -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = hAlign) {
                 Text(t.dayOfWeek, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${t.dayOfMonth} ${t.monthName}", fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(today.year.toString(), fontSize = 13.sp, color = fg.copy(alpha = 0.7f))
@@ -723,7 +1053,7 @@ private fun DateWidget(t: SystemTelemetry, variant: Int) {
             }
             3 -> {
                 val week = today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = hAlign) {
                     Text("DAY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent)
                     Text(today.dayOfYear.toString(), fontSize = minOf(h * 0.36f, 56f).coerceAtLeast(26f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text("of ${today.lengthOfYear()}  •  week $week", fontSize = 12.sp, color = fg.copy(alpha = 0.75f), maxLines = 1)
@@ -732,7 +1062,7 @@ private fun DateWidget(t: SystemTelemetry, variant: Int) {
             }
             else -> {
                 val big = minOf(w * 0.45f, h * 0.5f).coerceIn(30f, 84f)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = hAlign) {
                     Text(t.dayOfWeek.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
                     Text(t.dayOfMonth.toString(), fontSize = big.sp, lineHeight = (big * 1.05f).sp, fontWeight = FontWeight.Light)
                     Text(t.monthName, fontSize = 13.sp, color = fg.copy(alpha = 0.8f), maxLines = 1)
@@ -863,6 +1193,7 @@ fun WidgetInstance.countdownTarget(today: LocalDate): LocalDate {
 private fun CountdownWidget(t: SystemTelemetry, widget: WidgetInstance) {
     val fg = LocalContentColor.current
     val accent = LocalWidgetAccent.current
+    val hAlign = widgetHorizontalAlignment(LocalWidgetTextAlign.current)
     val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
     val target = widget.countdownTarget(today)
     val days = ChronoUnit.DAYS.between(today, target)
@@ -880,7 +1211,7 @@ private fun CountdownWidget(t: SystemTelemetry, widget: WidgetInstance) {
                 val minutes = abs(at - System.currentTimeMillis()) / 60_000L
                 Triple(minutes / 1440L, (minutes / 60L) % 24L, minutes % 60L)
             }
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = hAlign) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(parts.first to "days", parts.second to "hours", parts.third to "min").forEach { (value, unit) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -889,8 +1220,8 @@ private fun CountdownWidget(t: SystemTelemetry, widget: WidgetInstance) {
                         }
                     }
                 }
-                Text(caption, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+                Text(caption, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth())
             }
         }
         2 -> {
@@ -915,16 +1246,17 @@ private fun CountdownWidget(t: SystemTelemetry, widget: WidgetInstance) {
                 }
             }
         }
-        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-            Text(abs(days).toString(), fontSize = 46.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, color = accent)
+        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = hAlign) {
+            Text(abs(days).toString(), fontSize = 46.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.fillMaxWidth())
             Text(
                 if (days == 0L) caption else "days $caption",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
             )
-            Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+            Text(dateLine, fontSize = 11.sp, color = fg.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -982,7 +1314,24 @@ internal fun WeatherSetup(vm: MainViewModel) {
 
 @Composable
 private fun WeatherWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainViewModel) {
-    if (!t.weatherLoaded) {
+    val cityQuery = widget.opt("city", "").trim()
+    var citySnap by remember(cityQuery) {
+        mutableStateOf<com.omnihome.launcher.providers.SystemTelemetryProvider.CityWeatherSnapshot?>(null)
+    }
+    LaunchedEffect(cityQuery) {
+        if (cityQuery.isNotEmpty()) {
+            citySnap = vm.fetchCityWeather(cityQuery)
+        } else {
+            citySnap = null
+        }
+    }
+    val snap = citySnap
+    val effectiveTemp = snap?.tempC ?: t.weatherTempC
+    val effectiveCode = snap?.code ?: t.weatherCode
+    val effectiveCond = snap?.condition ?: t.weatherCondition
+    val effectivePlace = snap?.place ?: t.weatherPlace
+    val ready = snap != null || t.weatherLoaded
+    if (!ready) {
         WeatherSetup(vm)
         return
     }
@@ -1005,13 +1354,13 @@ private fun WeatherWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainVi
         val boxH = maxHeight
         when (widget.variant) {
             1 -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(minOf(boxH * 0.3f, 44.dp)))
-                Text(tempText(t.weatherTempC, f), fontSize = 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.Light, maxLines = 1)
-                Text(t.weatherCondition, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(weatherIcon(effectiveCode), null, tint = fg, modifier = Modifier.size(minOf(boxH * 0.3f, 44.dp)))
+                Text(tempText(effectiveTemp, f), fontSize = 38.sp, lineHeight = 40.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                Text(effectiveCond, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(
-                        t.weatherDaily.firstOrNull()?.let { "H:${tempText(it.maxC, f)} L:${tempText(it.minC, f)}" },
-                        t.weatherPlace.takeIf { it.isNotBlank() }
+                        t.weatherDaily.firstOrNull()?.takeIf { snap == null }?.let { "H:${tempText(it.maxC, f)} L:${tempText(it.minC, f)}" },
+                        effectivePlace.takeIf { it.isNotBlank() }
                     ).joinToString("  •  "),
                     fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
@@ -1021,13 +1370,13 @@ private fun WeatherWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainVi
                 val showRain = boxH > 120.dp
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(20.dp))
+                        Icon(weatherIcon(effectiveCode), null, tint = fg, modifier = Modifier.size(20.dp))
                         Text(
-                            "  ${tempText(t.weatherTempC, f)}  ${t.weatherCondition}",
+                            "  ${tempText(effectiveTemp, f)}  $effectiveCond",
                             fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(t.weatherPlace, fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(effectivePlace, fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (extras.hourly.isEmpty()) {
                         Text("Loading the next hours…", fontSize = 12.sp, color = fg.copy(alpha = 0.7f))
@@ -1048,25 +1397,27 @@ private fun WeatherWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainVi
                 }
             }
             else -> {
-                val showHourly = boxH > 118.dp && boxW > 200.dp && t.weatherHourly.isNotEmpty()
+                val showHourly = boxH > 118.dp && boxW > 200.dp && snap == null && t.weatherHourly.isNotEmpty()
                 val hourCount = if (boxW > 300.dp) 6 else 5
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                t.weatherPlace.ifBlank { "My location" },
+                                effectivePlace.ifBlank { "My location" },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(tempText(t.weatherTempC, f), fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light)
+                            Text(tempText(effectiveTemp, f), fontSize = 40.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Icon(weatherIcon(t.weatherCode), null, tint = fg, modifier = Modifier.size(26.dp))
-                            Text(t.weatherCondition, fontSize = 12.sp, color = fg.copy(alpha = 0.85f), maxLines = 1)
-                            t.weatherDaily.firstOrNull()?.let {
-                                Text("H:${tempText(it.maxC, f)}  L:${tempText(it.minC, f)}", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                            Icon(weatherIcon(effectiveCode), null, tint = fg, modifier = Modifier.size(26.dp))
+                            Text(effectiveCond, fontSize = 12.sp, color = fg.copy(alpha = 0.85f), maxLines = 1)
+                            if (snap == null) {
+                                t.weatherDaily.firstOrNull()?.let {
+                                    Text("H:${tempText(it.maxC, f)}  L:${tempText(it.minC, f)}", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -1322,6 +1673,51 @@ private fun StepsWidget(t: SystemTelemetry, widget: WidgetInstance, vm: MainView
                     Text("about %.1f km".format(km), fontSize = 11.sp, color = fg.copy(alpha = 0.7f), maxLines = 1)
                 }
             }
+            3 -> {
+                val days = t.stepHistory.takeLast(7)
+                val peak = maxOf(goal, days.maxOfOrNull { it.second } ?: 1)
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("7-day steps", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("%,d today".format(t.stepsToday), fontSize = 11.sp, color = accent, fontWeight = FontWeight.Medium)
+                    }
+                    if (days.isEmpty()) {
+                        Text("Daily totals appear here as days are recorded.", fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            modifier = Modifier.fillMaxWidth().height(54.dp)
+                        ) {
+                            days.forEachIndexed { idx, (_, count) ->
+                                val barFrac = (count.toFloat() / peak).coerceIn(0.08f, 1f)
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.55f)
+                                            .weight(1f),
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(barFrac)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(if (idx == days.lastIndex) accent else fg.copy(alpha = 0.35f))
+                                        )
+                                    }
+                                    Text(
+                                        "${count / 1000}k",
+                                        fontSize = 9.sp,
+                                        color = fg.copy(alpha = 0.6f),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             else -> {
                 val ring = minOf(boxH, boxW * 0.5f).coerceIn(56.dp, 120.dp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1470,20 +1866,29 @@ private fun BoxScope.PhotoWidget(widget: WidgetInstance, t: SystemTelemetry, onP
     val showDate = overlay == "date" || overlay == "both"
     val caption = if (overlay == "caption") widget.text else ""
     if (showTime || showDate || caption.isNotBlank()) {
+        val align = LocalWidgetTextAlign.current
+        val bottomAlign = when (align) {
+            WidgyTextAlign.LEFT -> Alignment.BottomStart
+            WidgyTextAlign.CENTER -> Alignment.BottomCenter
+            WidgyTextAlign.RIGHT -> Alignment.BottomEnd
+        }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))))
         Column(
-            Modifier
-                .align(Alignment.BottomStart)
+            horizontalAlignment = widgetHorizontalAlignment(align),
+            modifier = Modifier
+                .align(bottomAlign)
+                .fillMaxWidth()
                 .padding(12.dp)
         ) {
             if (showTime) {
                 Text(
                     listOf(t.timeText, t.amPm).filter { it.isNotBlank() }.joinToString(" "),
-                    fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                    fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-            if (showDate) Text("${t.dayOfWeek}, ${t.dayOfMonth} ${t.monthName}", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            if (caption.isNotBlank()) Text(caption, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (showDate) Text("${t.dayOfWeek}, ${t.dayOfMonth} ${t.monthName}", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.fillMaxWidth())
+            if (caption.isNotBlank()) Text(caption, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -1559,8 +1964,11 @@ private fun TodoWidget(widget: WidgetInstance, vm: MainViewModel) {
     val settings by vm.settings.collectAsState()
     var adding by remember { mutableStateOf(false) }
     val hideDone = widget.optBool("hideDone")
+    val listId = widget.opt("listId", "").trim()
     val todayDay = LocalDate.now().toEpochDay()
-    val items = settings.todoItems
+    val items = remember(settings.todoItems, listId) {
+        if (listId.isEmpty()) settings.todoItems else settings.todoItems.filter { it.listId == listId }
+    }
     val shown = items.filter { !hideDone || !it.done }
         .sortedWith(compareBy({ it.done }, { if (it.dueEpochDay > 0L) it.dueEpochDay else Long.MAX_VALUE }))
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1642,7 +2050,7 @@ private fun TodoWidget(widget: WidgetInstance, vm: MainViewModel) {
     }
     if (adding) {
         TextEntryDialog("New to-do", "", singleLine = true, onDismiss = { adding = false }) {
-            vm.addTodo(it)
+            vm.addTodoToList(it, listId = listId)
             adding = false
         }
     }
@@ -1651,21 +2059,23 @@ private fun TodoWidget(widget: WidgetInstance, vm: MainViewModel) {
 @Composable
 private fun NoteWidget(widget: WidgetInstance, timedActive: Boolean, openEditor: () -> Unit, onSave: (String) -> Unit) {
     val fg = LocalContentColor.current
+    val hAlign = widgetHorizontalAlignment(LocalWidgetTextAlign.current)
     var editing by remember { mutableStateOf(false) }
     Column(
-        Modifier
+        horizontalAlignment = hAlign,
+        modifier = Modifier
             .fillMaxSize()
             // a timed design keeps its own text, which is changed in the editor
             .clickable { if (timedActive) openEditor() else editing = true }
     ) {
-        Text(widget.title.ifBlank { "Note" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LocalWidgetAccent.current)
+        Text(widget.title.ifBlank { "Note" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LocalWidgetAccent.current, modifier = Modifier.fillMaxWidth())
         Text(
             widget.text.ifBlank { "Tap to write a note" },
             fontSize = 14.sp,
             lineHeight = 19.sp,
             color = fg.copy(alpha = if (widget.text.isBlank()) 0.6f else 1f),
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
         )
     }
     if (editing) {
@@ -1705,6 +2115,7 @@ private val builtInQuotes = listOf(
 @Composable
 private fun QuoteWidget(t: SystemTelemetry, widget: WidgetInstance) {
     val fg = LocalContentColor.current
+    val hAlign = widgetHorizontalAlignment(LocalWidgetTextAlign.current)
     val today = remember(t.dayOfMonth, t.monthName) { LocalDate.now() }
     val turn = today.dayOfYear + if (widget.opt("every") == "hour") t.hours else 0
     // several lines of your own text rotate like the built-in quotes do
@@ -1714,11 +2125,11 @@ private fun QuoteWidget(t: SystemTelemetry, widget: WidgetInstance) {
         own.size == 1 -> own[0] to widget.title
         else -> builtInQuotes[turn % builtInQuotes.size]
     }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = hAlign) {
         Icon(Icons.Rounded.FormatQuote, null, tint = LocalWidgetAccent.current, modifier = Modifier.size(22.dp))
-        Text(text, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, fontStyle = FontStyle.Italic, overflow = TextOverflow.Ellipsis)
+        Text(text, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, fontStyle = FontStyle.Italic, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
         if (author.isNotBlank()) {
-            Text("— $author", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.padding(top = 4.dp))
+            Text("— $author", fontSize = 11.sp, color = fg.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
         }
     }
 }

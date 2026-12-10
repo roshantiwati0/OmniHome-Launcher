@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.*
+import com.omnihome.launcher.ui.components.AppPickerDialog
 import com.omnihome.launcher.ui.components.ChoiceRow
 import com.omnihome.launcher.ui.components.ClickRow
 import com.omnihome.launcher.ui.components.FullSheet
@@ -44,6 +46,7 @@ import com.omnihome.launcher.ui.components.SliderRow
 import com.omnihome.launcher.ui.components.SwatchRow
 import com.omnihome.launcher.ui.components.SwitchRow
 import com.omnihome.launcher.ui.theme.BuiltInThemePacks
+import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,19 +77,72 @@ fun StyleCards(selected: HomeMode, onSelect: (HomeMode) -> Unit) {
     }
 }
 
-private val pickableGestureActions = GestureAction.entries.filterNot { it == GestureAction.OPEN_APP }
-
 @Composable
-private fun GestureRow(title: String, current: GestureAction, onPick: (GestureAction) -> Unit) {
+private fun GestureRow(
+    slot: String,
+    title: String,
+    current: GestureAction,
+    gestures: GestureConfig,
+    apps: List<AppEntry>,
+    appMap: Map<String, AppEntry>,
+    vm: MainViewModel,
+    onSelectAction: (GestureAction) -> Unit,
+    onPickApp: (String) -> Unit
+) {
     var open by remember { mutableStateOf(false) }
-    ClickRow(title, value = current.title) { open = true }
+    var pickingApp by remember { mutableStateOf(false) }
+    val tokens = LocalOmniTokens.current
+    val chosenApp = gestures.appKeys[slot]?.let { appMap[it] }
+    val rowValue = if (current == GestureAction.OPEN_APP) {
+        chosenApp?.displayName?.let { "Open $it" } ?: "Choose app"
+    } else {
+        current.title
+    }
+
+    Column {
+        ClickRow(title, value = rowValue) { open = true }
+        if (current == GestureAction.OPEN_APP) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = if (chosenApp != null) "Change app" else "Choose app",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(tokens.accent.copy(alpha = 0.88f))
+                        .clickable { pickingApp = true }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+                if (chosenApp != null) {
+                    Text(
+                        text = "Test",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x26FFFFFF))
+                            .clickable { vm.executeGesture(current, slot) }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+
     if (open) {
+        BackHandler(enabled = true) { open = false }
         AlertDialog(
             onDismissRequest = { open = false },
             title = { Text(title, fontSize = 18.sp) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(pickableGestureActions, key = { it.name }) { action ->
+                    items(GestureAction.entries, key = { it.name }) { action ->
                         Text(
                             action.title,
                             fontSize = 15.sp,
@@ -95,15 +151,42 @@ private fun GestureRow(title: String, current: GestureAction, onPick: (GestureAc
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    onPick(action)
                                     open = false
+                                    if (action == GestureAction.OPEN_APP) {
+                                        pickingApp = true
+                                    } else {
+                                        onSelectAction(action)
+                                    }
                                 }
                                 .padding(horizontal = 8.dp, vertical = 12.dp)
                         )
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+            dismissButton = if (current != GestureAction.NONE && (current != GestureAction.OPEN_APP || chosenApp != null)) {
+                {
+                    TextButton(onClick = {
+                        open = false
+                        vm.executeGesture(current, slot)
+                    }) { Text("Test") }
+                }
+            } else null
+        )
+    }
+
+    if (pickingApp) {
+        BackHandler(enabled = true) { pickingApp = false }
+        val visibleApps = remember(apps) { apps.filter { !it.isHidden } }
+        AppPickerDialog(
+            title = "Choose app for $title",
+            apps = visibleApps,
+            vm = vm,
+            onDismiss = { pickingApp = false },
+            onPick = { app ->
+                onPickApp(app.key)
+                pickingApp = false
+            }
         )
     }
 }
@@ -151,11 +234,17 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val iconPacks by vm.iconPacks.collectAsState()
-    var tab by remember { mutableIntStateOf(0) }
+    val apps by vm.apps.collectAsState()
+    val appMap by vm.appMap.collectAsState()
+    val initialTab by vm.settingsInitialTab.collectAsState()
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var searchQuery by remember { mutableStateOf("") }
     var changingPin by remember { mutableStateOf(false) }
     var askReset by remember { mutableStateOf(false) }
-    // Back steps to the first tab before it closes Settings
-    BackHandler(enabled = tab != 0) { tab = 0 }
+    // Back clears search first, then steps to the first tab before closing Settings
+    BackHandler(enabled = searchQuery.isNotBlank() || tab != 0) {
+        if (searchQuery.isNotBlank()) searchQuery = "" else tab = 0
+    }
     val mode = settings.homeMode
     val gridMode = mode == HomeMode.GRID || mode == HomeMode.IOS
     val layout = if (mode == HomeMode.IOS) settings.ios else settings.nova
@@ -185,7 +274,27 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
     }
 
     FullSheet(title = "Settings", subtitle = "OmniHome", onClose = { vm.setSettingsOpen(false) }) {
-        PillTabs(listOf("Style", "Home", "Look", "Gestures", "Extras", "Privacy", "Permissions", "Update & backup"), tab) { tab = it }
+        SettingsSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+        if (searchQuery.isNotBlank()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                SettingsSearchResults(query = searchQuery) { entry ->
+                    tab = entry.tabIndex
+                    searchQuery = ""
+                }
+                Spacer(Modifier.height(30.dp))
+            }
+        } else {
+        PillTabs(listOf("Style", "Customize", "Wallpapers", "Gestures", "Extras", "Privacy", "Permissions", "Update & backup"), tab) { tab = it }
         Column(
             verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
@@ -203,71 +312,19 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                     StyleCards(mode) { vm.updateSettings { s -> s.copy(homeMode = it) } }
                 }
 
-                // ----------------------------------------------------- home
+                // ------------------------------------------------ customize hub
                 1 -> {
-                    if (gridMode) {
-                        SectionCard("${mode.title} grid") {
-                            ChoiceRow("Columns", (3..7).toList(), layout.columns, { "$it" }) { vm.setGridSize(mode, it, layout.rows) }
-                            ChoiceRow("Rows", (4..9).toList(), layout.rows, { "$it" }) { vm.setGridSize(mode, layout.columns, it) }
-                            ChoiceRow("Dock icons", (3..7).toList(), layout.dockColumns, { "$it" }) { vm.setDockColumns(mode, it) }
-                            if (mode == HomeMode.GRID) {
-                                SwitchRow(
-                                    "Half-step placing", settings.enableSubgridPositioning,
-                                    "Icons can sit between two cells"
-                                ) { on -> vm.updateSettings { it.copy(enableSubgridPositioning = on) } }
-                                SwitchRow("Dock background", settings.dockShowGlassBackground) { on ->
-                                    vm.updateSettings { it.copy(dockShowGlassBackground = on) }
-                                }
-                            }
-                            SwitchRow("Wallpaper moves with pages", settings.wallpaperScroll) { on ->
-                                vm.updateSettings { it.copy(wallpaperScroll = on) }
-                            }
-                        }
-                        // all Nova settings live in NovaSettings.kt
-                        if (mode == HomeMode.GRID) NovaSettingsSection(vm, settings)
-                    }
-                    if (mode == HomeMode.SMART) {
-                        SmartSettingsSection(vm, settings)
-                    }
-                    if (mode == HomeMode.WAVE) {
-                        // all Wave settings live in WaveSettings.kt
-                        WaveSettingsSection(vm, settings)
-                    }
-                    SectionCard("Icons") {
-                        var size by remember(settings.iconSizePercent) { mutableFloatStateOf(settings.iconSizePercent.toFloat()) }
-                        SliderRow(
-                            "Icon size", "${size.toInt()}%", size, 70f..140f,
-                            onFinished = { vm.updateSettings { it.copy(iconSizePercent = size.toInt()) } }
-                        ) { size = it }
-                        ChoiceRow("Label size", listOf(10, 11, 12, 13, 14), settings.labelSizeSp, { "$it" }) { v ->
-                            vm.updateSettings { it.copy(labelSizeSp = v) }
-                        }
-                        SwitchRow("Names under icons", settings.showAppLabels) { on -> vm.updateSettings { it.copy(showAppLabels = on) } }
-                        SwitchRow("Names in the dock", settings.showDockLabels) { on -> vm.updateSettings { it.copy(showDockLabels = on) } }
-                        ChoiceRow("Notification badge", BadgeStyle.entries, settings.badgeStyle, { it.title }) { v ->
-                            vm.updateSettings { it.copy(badgeStyle = v) }
-                        }
-                    }
-                    SectionCard("App drawer and folders") {
-                        ChoiceRow("Drawer layout", DrawerStyle.entries, settings.drawerStyle, { it.title }) { v ->
-                            vm.updateSettings { it.copy(drawerStyle = v) }
-                        }
-                        ChoiceRow("Drawer columns", (3..7).toList(), settings.drawerColumns, { "$it" }) { v ->
-                            vm.updateSettings { it.copy(drawerColumns = v) }
-                        }
-                        ChoiceRow("Folder look", FolderStyle.entries, settings.folderStyle, { it.title }) { v ->
-                            vm.updateSettings { it.copy(folderStyle = v) }
-                        }
-                    }
-                    SectionCard {
-                        ClickRow("Reset this home screen", "Builds the ${mode.title} starter layout again", titleColor = Color(0xFFFF6B6B)) {
-                            askReset = true
-                        }
-                    }
+                    CustomizeHubSection(
+                        vm = vm,
+                        settings = settings,
+                        onOpenLookTab = { tab = 2 },
+                        onRequestReset = { askReset = true }
+                    )
                 }
 
-                // ----------------------------------------------------- look
+                // ----------------------------------- wallpapers, themes & packs
                 2 -> {
+                    LookAndThemeSettingsSection(vm, settings)
                     SectionCard("Wallpaper") {
                         ClickRow("Change wallpaper", "Opens your phone's wallpaper picker") {
                             runCatching {
@@ -357,17 +414,30 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                 3 -> {
                     val g = settings.gestures
                     fun set(transform: (GestureConfig) -> GestureConfig) = vm.updateSettings { it.copy(gestures = transform(it.gestures)) }
-                    SectionCard("On empty space of the home screen") {
-                        GestureRow("Double tap", g.doubleTap) { a -> set { it.copy(doubleTap = a) } }
-                        GestureRow("Swipe up", g.swipeUp) { a -> set { it.copy(swipeUp = a) } }
-                        GestureRow("Swipe down", g.swipeDown) { a -> set { it.copy(swipeDown = a) } }
-                        GestureRow("Swipe down from the top right", g.swipeDownRightCorner) { a -> set { it.copy(swipeDownRightCorner = a) } }
-                        GestureRow("Pinch in", g.pinchIn) { a -> set { it.copy(pinchIn = a) } }
-                        GestureRow("Pinch out", g.pinchOut) { a -> set { it.copy(pinchOut = a) } }
-                        GestureRow("Two fingers up", g.twoFingerSwipeUp) { a -> set { it.copy(twoFingerSwipeUp = a) } }
-                        GestureRow("Two fingers down", g.twoFingerSwipeDown) { a -> set { it.copy(twoFingerSwipeDown = a) } }
-                        GestureRow("Home button on the home screen", g.homeButton) { a -> set { it.copy(homeButton = a) } }
+                    fun pickApp(slot: String, appKey: String, updateAction: (GestureConfig) -> GestureConfig) {
+                        set { cfg -> updateAction(cfg).copy(appKeys = cfg.appKeys + (slot to appKey)) }
                     }
+                    SectionCard("On empty space of the home screen") {
+                        GestureRow("doubleTap", "Double tap", g.doubleTap, g, apps, appMap, vm, { a -> set { it.copy(doubleTap = a) } }) { k -> pickApp("doubleTap", k) { it.copy(doubleTap = GestureAction.OPEN_APP) } }
+                        GestureRow("swipeUp", "Swipe up", g.swipeUp, g, apps, appMap, vm, { a -> set { it.copy(swipeUp = a) } }) { k -> pickApp("swipeUp", k) { it.copy(swipeUp = GestureAction.OPEN_APP) } }
+                        GestureRow("swipeDown", "Swipe down", g.swipeDown, g, apps, appMap, vm, { a -> set { it.copy(swipeDown = a) } }) { k -> pickApp("swipeDown", k) { it.copy(swipeDown = GestureAction.OPEN_APP) } }
+                        GestureRow("swipeDownRightCorner", "Swipe down from the top right", g.swipeDownRightCorner, g, apps, appMap, vm, { a -> set { it.copy(swipeDownRightCorner = a) } }) { k -> pickApp("swipeDownRightCorner", k) { it.copy(swipeDownRightCorner = GestureAction.OPEN_APP) } }
+                        GestureRow("pinchIn", "Pinch in", g.pinchIn, g, apps, appMap, vm, { a -> set { it.copy(pinchIn = a) } }) { k -> pickApp("pinchIn", k) { it.copy(pinchIn = GestureAction.OPEN_APP) } }
+                        GestureRow("pinchOut", "Pinch out", g.pinchOut, g, apps, appMap, vm, { a -> set { it.copy(pinchOut = a) } }) { k -> pickApp("pinchOut", k) { it.copy(pinchOut = GestureAction.OPEN_APP) } }
+                        GestureRow("twoFingerSwipeUp", "Two fingers up", g.twoFingerSwipeUp, g, apps, appMap, vm, { a -> set { it.copy(twoFingerSwipeUp = a) } }) { k -> pickApp("twoFingerSwipeUp", k) { it.copy(twoFingerSwipeUp = GestureAction.OPEN_APP) } }
+                        GestureRow("twoFingerSwipeDown", "Two fingers down", g.twoFingerSwipeDown, g, apps, appMap, vm, { a -> set { it.copy(twoFingerSwipeDown = a) } }) { k -> pickApp("twoFingerSwipeDown", k) { it.copy(twoFingerSwipeDown = GestureAction.OPEN_APP) } }
+                        GestureRow("homeButton", "Home button on the home screen", g.homeButton, g, apps, appMap, vm, { a -> set { it.copy(homeButton = a) } }) { k -> pickApp("homeButton", k) { it.copy(homeButton = GestureAction.OPEN_APP) } }
+                    }
+                    SectionCard("Shake & volume buttons") {
+                        GestureRow("shake", "Shake phone", g.shakeAction, g, apps, appMap, vm, { a -> set { it.copy(shakeAction = a) } }) { k -> pickApp("shake", k) { it.copy(shakeAction = GestureAction.OPEN_APP) } }
+                        GestureRow("volUpHold", "Volume Up hold", g.volumeUpHoldAction, g, apps, appMap, vm, { a -> set { it.copy(volumeUpHoldAction = a) } }) { k -> pickApp("volUpHold", k) { it.copy(volumeUpHoldAction = GestureAction.OPEN_APP) } }
+                        GestureRow("volDownHold", "Volume Down hold", g.volumeDownHoldAction, g, apps, appMap, vm, { a -> set { it.copy(volumeDownHoldAction = a) } }) { k -> pickApp("volDownHold", k) { it.copy(volumeDownHoldAction = GestureAction.OPEN_APP) } }
+                    }
+                    Text(
+                        "Shake runs only while OmniHome is open. Short volume presses still adjust volume normally; holding triggers the hotkey.",
+                        color = Color(0xFF94A3B8), fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    EdgePanelSettingsSection(vm, settings)
                     Text(
                         "The iOS style keeps its own swipes: down for search, top right for Control Center. " +
                             "Swipe up on an icon opens the second app you set for it under Edit.",
@@ -407,6 +477,7 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                             vm.updateSettings { it.copy(ultraImmersiveMode = on) }
                         }
                     }
+                    RoutinesLayoutsAndMoreSettingsSection(vm, settings)
                     SectionCard("Widgets") {
                         ClickRow("Add a widget") {
                             vm.setSettingsOpen(false)
@@ -432,6 +503,15 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                         ClickRow("Change PIN", if (settings.appLockPin == "1234") "Still the starter PIN 1234. Change it." else null) { changingPin = true }
                         SwitchRow("Fingerprint or face unlock", settings.useBiometricLock) { on ->
                             vm.updateSettings { it.copy(useBiometricLock = on) }
+                        }
+                    }
+                    SectionCard("Notifications") {
+                        SwitchRow(
+                            title = "Hide notification message text",
+                            checked = settings.hideNotificationPreviews,
+                            subtitle = "Show app or sender without message body across launcher previews"
+                        ) { on ->
+                            vm.updateSettings { it.copy(hideNotificationPreviews = on) }
                         }
                     }
                     SectionCard("Search") {
@@ -472,6 +552,7 @@ fun SuperSettingsScreen(vm: MainViewModel, settings: LauncherSettings) {
                 }
             }
             Spacer(Modifier.height(30.dp))
+        }
         }
     }
     // Nova sub pages draw on top of Settings; Back goes up one level

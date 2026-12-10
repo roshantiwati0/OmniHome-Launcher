@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import com.omnihome.launcher.data.model.AppCategory
 import com.omnihome.launcher.data.model.AppEntry
+import com.omnihome.launcher.data.model.HomeFolder
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.data.model.LayoutSeeder
 import com.omnihome.launcher.data.model.ReadyWidgetKind
@@ -16,7 +17,8 @@ enum class SmartHomeLayout(val title: String) {
     GRID("Grid"),
     FLOWER("Flower"),
     ARC("Arc"),
-    ROW("One row")
+    ROW("One row"),
+    HONEYCOMB("Honeycomb")
 }
 
 @Serializable
@@ -25,7 +27,8 @@ enum class SmartSort(val title: String) {
     MOST_USED("Most used"),
     LAST_USED("Recently used"),
     NEWEST("Newest first"),
-    COLOR("Icon colour")
+    COLOR("Icon colour"),
+    MANUAL("Own order")
 }
 
 @Serializable
@@ -33,7 +36,8 @@ enum class SmartPage(val title: String, val subtitle: String) {
     WIDGETS("Widget page", "Your widgets, one under another"),
     HOME("Home", "Clock and favourite apps"),
     APPS("App page", "All apps, sorted into categories"),
-    FEED("News page", "Headlines from the feeds you add")
+    FEED("News page", "Headlines from the feeds you add"),
+    SEARCH("Search", "Quick search page")
 }
 
 @Serializable
@@ -90,7 +94,12 @@ data class SmartConfig(
     val appPageList: Boolean = false,
     val appPageLabels: Boolean = true,
     val pages: List<SmartPage> = listOf(SmartPage.WIDGETS, SmartPage.HOME, SmartPage.APPS),
-    val feeds: List<SmartFeed> = emptyList()
+    val feeds: List<SmartFeed> = emptyList(),
+    val manualOrder: List<String> = emptyList(),
+    val widgetPageCount: Int = 1,
+    val widgetHeights: Map<String, Int> = emptyMap(),
+    val homeFolders: List<HomeFolder> = emptyList(),
+    val drawerFolders: List<HomeFolder> = emptyList()
 )
 
 /** Pure helpers that read or change the Smart part of the settings. */
@@ -201,12 +210,21 @@ object SmartOps {
         }
     }
 
-    fun sortApps(apps: List<AppEntry>, sort: SmartSort, hues: Map<String, Float>): List<AppEntry> = when (sort) {
+    fun sortApps(
+        apps: List<AppEntry>,
+        sort: SmartSort,
+        hues: Map<String, Float>,
+        manualOrder: List<String> = emptyList()
+    ): List<AppEntry> = when (sort) {
         SmartSort.NAME -> apps.sortedBy { it.displayName.lowercase() }
         SmartSort.MOST_USED -> apps.sortedWith(compareByDescending<AppEntry> { it.usageScore }.thenBy { it.displayName.lowercase() })
         SmartSort.LAST_USED -> apps.sortedWith(compareByDescending<AppEntry> { it.lastUsed }.thenBy { it.displayName.lowercase() })
         SmartSort.NEWEST -> apps.sortedWith(compareByDescending<AppEntry> { it.firstInstallTime }.thenBy { it.displayName.lowercase() })
         SmartSort.COLOR -> apps.sortedWith(compareBy<AppEntry> { hues[it.key] ?: 999f }.thenBy { it.displayName.lowercase() })
+        SmartSort.MANUAL -> {
+            val rank = manualOrder.withIndex().associate { it.value to it.index }
+            apps.sortedWith(compareBy<AppEntry> { rank[it.key] ?: Int.MAX_VALUE }.thenBy { it.displayName.lowercase() })
+        }
     }
 
     /**

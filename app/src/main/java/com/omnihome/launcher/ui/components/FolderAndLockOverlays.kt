@@ -12,6 +12,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import com.omnihome.launcher.ui.look.omniLiquidGlass
+import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,8 +85,11 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
     var shown by remember(folder.id) { mutableStateOf(false) }
     var editingApps by remember(folder.id) { mutableStateOf(false) }
     LaunchedEffect(folder.id) { shown = true }
-    val scale by animateFloatAsState(if (shown) 1f else 0.7f, spring(dampingRatio = 0.75f, stiffness = 420f), label = "folderScale")
-    val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "folderAlpha")
+    val motion = LocalOmniMotion.current
+    val liquid = LocalOmniLiquidGlass.current
+    val originBounds by vm.openFolderBounds.collectAsState()
+    val scale by animateFloatAsState(if (shown) 1f else 0.48f, OmniMotion.fluid(motion), label = "folderScale")
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, OmniMotion.sheet(motion), label = "folderAlpha")
     val columns = when {
         novaMode && nova.folderColumns in 3..5 -> nova.folderColumns
         iosStyle || apps.size <= 9 -> 3
@@ -102,7 +109,7 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
     val titleColor = if (immersive && lightCard) Color(0xFF111827) else Color.White
     val cardShape = RoundedCornerShape(if (iosStyle) 38.dp else 28.dp)
 
-    Box(
+    BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
@@ -120,6 +127,13 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
             modifier = Modifier
                 .padding(horizontal = if (iosStyle) 30.dp else if (immersive) 10.dp else 24.dp)
                 .graphicsLayer {
+                    val ob = originBounds
+                    if (ob != null && !shown) {
+                        val rootCx = constraints.maxWidth / 2f
+                        val rootCy = constraints.maxHeight / 2f
+                        translationX = ob.center.x - rootCx
+                        translationY = ob.center.y - rootCy
+                    }
                     scaleX = scale
                     scaleY = scale
                     this.alpha = alpha
@@ -146,37 +160,85 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 12.dp)
             )
+            val paged = !immersive && apps.size > 9
+            val pages = remember(apps, paged) { if (paged) apps.chunked(9) else listOf(apps) }
+            val folderPagerState = rememberPagerState(pageCount = { pages.size })
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
                         if (immersive) Modifier
-                        else Modifier
-                            .clip(cardShape)
-                            .background(cardColor)
-                            .border(1.dp, Color(0x33FFFFFF), cardShape)
+                        else Modifier.omniLiquidGlass(
+                            shape = cardShape,
+                            tokens = tokens,
+                            liquidGlass = liquid,
+                            surfaceAlpha = cardColor.alpha
+                        )
                     )
                     .pointerInput(Unit) { detectTapGestures { } }
                     .padding(horizontal = 12.dp, vertical = 20.dp)
             ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.heightIn(max = if (immersive) 560.dp else 440.dp)
-                ) {
-                    items(apps, key = { it.key }) { app ->
-                        AppIconButton(
-                            app = app,
-                            settings = settings,
-                            iconSize = 58.dp,
-                            showLabel = true,
-                            onClick = { vm.launchApp(app) },
-                            onLongClick = {
-                                // a drawer folder is not on the desktop, so it gets the plain app menu
-                                vm.showAppMenu(AppMenuRequest(app.key, it, folderId = if (drawerFolder == null) folder.id else null))
-                            },
-                            labelColor = labelColor
-                        )
+                if (paged) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        HorizontalPager(
+                            state = folderPagerState,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                        ) { p ->
+                            val slice = pages[p]
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                modifier = Modifier.fillMaxWidth().height(340.dp)
+                            ) {
+                                items(slice, key = { it.key }) { app ->
+                                    AppIconButton(
+                                        app = app,
+                                        settings = settings,
+                                        iconSize = 58.dp,
+                                        showLabel = true,
+                                        onClick = { vm.launchApp(app) },
+                                        onClickWithBounds = { rect -> vm.launchApp(app, rect) },
+                                        onLongClick = {
+                                            vm.showAppMenu(AppMenuRequest(app.key, it, folderId = if (drawerFolder == null) folder.id else null))
+                                        },
+                                        labelColor = labelColor
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repeat(pages.size) { idx ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (folderPagerState.currentPage == idx) 7.dp else 5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (folderPagerState.currentPage == idx) labelColor else labelColor.copy(alpha = 0.35f))
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        modifier = Modifier.heightIn(max = if (immersive) 560.dp else 440.dp)
+                    ) {
+                        items(apps, key = { it.key }) { app ->
+                            AppIconButton(
+                                app = app,
+                                settings = settings,
+                                iconSize = 58.dp,
+                                showLabel = true,
+                                onClick = { vm.launchApp(app) },
+                                onClickWithBounds = { rect -> vm.launchApp(app, rect) },
+                                onLongClick = {
+                                    // a drawer folder is not on the desktop, so it gets the plain app menu
+                                    vm.showAppMenu(AppMenuRequest(app.key, it, folderId = if (drawerFolder == null) folder.id else null))
+                                },
+                                labelColor = labelColor
+                            )
+                        }
                     }
                 }
             }

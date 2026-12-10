@@ -13,7 +13,10 @@ import android.media.session.PlaybackState
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.omnihome.launcher.data.model.NotificationActionItem
 import com.omnihome.launcher.data.model.MediaPlaybackState
 import com.omnihome.launcher.data.model.NotificationPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +77,7 @@ class OmniNotificationListenerService : NotificationListenerService() {
         val previews = mutableListOf<NotificationPreview>()
         val badges = mutableMapOf<String, Int>()
         val cache = HashMap<String, StatusBarNotification>()
+        val actCache = HashMap<String, Notification.Action>()
 
         for (sbn in list) {
             if (sbn.isOngoing) continue
@@ -91,6 +95,17 @@ class OmniNotificationListenerService : NotificationListenerService() {
                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
             }.getOrDefault(pkg)
 
+            val actionItems = ArrayList<NotificationActionItem>()
+            n.actions?.forEachIndexed { idx, act ->
+                val actTitle = act.title?.toString()?.trim().orEmpty()
+                if (act.remoteInputs.isNullOrEmpty() && actTitle.isNotBlank() && act.actionIntent != null) {
+                    val actId = "${sbn.key}#$idx"
+                    actCache[actId] = act
+                    actionItems.add(NotificationActionItem(title = actTitle, actionId = actId))
+                }
+            }
+            val avatarImg = extractAvatar(n)
+
             if (title.isNotBlank() || text.isNotBlank()) {
                 previews.add(
                     NotificationPreview(
@@ -100,7 +115,9 @@ class OmniNotificationListenerService : NotificationListenerService() {
                         text = text,
                         timestampMillis = sbn.postTime,
                         canReply = canReply,
-                        key = sbn.key
+                        key = sbn.key,
+                        actions = actionItems.take(3),
+                        avatar = avatarImg
                     )
                 )
             }
@@ -108,9 +125,20 @@ class OmniNotificationListenerService : NotificationListenerService() {
         }
 
         sbnCache = cache
+        actionCache = actCache
         _badgeCounts.value = badges
         _notifications.value = previews.sortedByDescending { it.timestampMillis }
     }
+
+    private fun extractAvatar(n: Notification): ImageBitmap? = runCatching {
+        val largeIcon = n.getLargeIcon() ?: return@runCatching null
+        val drawable = largeIcon.loadDrawable(this) ?: return@runCatching null
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(Canvas(bmp))
+        bmp.asImageBitmap()
+    }.getOrNull()
 
     fun refreshMediaControllers() {
         runCatching {
@@ -162,6 +190,7 @@ class OmniNotificationListenerService : NotificationListenerService() {
     companion object {
         private var instance: OmniNotificationListenerService? = null
         private var sbnCache: Map<String, StatusBarNotification> = emptyMap()
+        private var actionCache: Map<String, Notification.Action> = emptyMap()
         private var activeController: MediaController? = null
 
         private val _connected = MutableStateFlow(false)
@@ -204,6 +233,14 @@ class OmniNotificationListenerService : NotificationListenerService() {
                 inputs.forEach { bundle.putCharSequence(it.resultKey, replyText) }
                 RemoteInput.addResultsToIntent(inputs, intent, bundle)
                 action.actionIntent.send(instance, 0, intent)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun triggerNotificationAction(actionId: String): Boolean {
+            val act = actionCache[actionId] ?: return false
+            return runCatching {
+                act.actionIntent.send()
                 true
             }.getOrDefault(false)
         }

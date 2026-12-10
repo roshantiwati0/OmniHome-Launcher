@@ -1,9 +1,13 @@
 package com.omnihome.launcher.ui.studio
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,7 +18,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.omnihome.launcher.data.model.*
@@ -23,8 +31,13 @@ import com.omnihome.launcher.ui.components.ClickRow
 import com.omnihome.launcher.ui.components.SectionCard
 import com.omnihome.launcher.ui.components.SliderRow
 import com.omnihome.launcher.ui.components.SwitchRow
+import com.omnihome.launcher.ui.widgets.widgyImageFilterLabel
+import com.omnihome.launcher.ui.widgets.widgyImageFilters
 import com.omnihome.launcher.ui.widgets.widgyProgressSources
 import com.omnihome.launcher.ui.widgets.widgyTokenGroups
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val weightChoices = listOf(0, 100, 300, 400, 500, 600, 700, 900)
 
@@ -118,6 +131,14 @@ fun LayerContentSection(
                 ChoiceRow("Cut to shape", WidgyShape.entries.filter { it != WidgyShape.LINE }, layer.shape, { it.title }) { s ->
                     state.editLayer(id) { it.copy(shape = s) }
                 }
+                ChoiceRow(
+                    "Filter",
+                    widgyImageFilters.map { it.first },
+                    layer.imageFilter,
+                    { widgyImageFilterLabel(it) }
+                ) { f ->
+                    state.editLayer(id) { it.copy(imageFilter = f) }
+                }
             }
 
             WidgyLayerType.BAR_CHART -> {
@@ -127,7 +148,13 @@ fun LayerContentSection(
                 ChoiceRow("Style", WidgyChartStyle.entries, layer.chartStyle, { it.title }) { s ->
                     state.editLayer(id) { it.copy(chartStyle = s) }
                 }
-                if (!telemetry.weatherLoaded) StudioHint("The chart draws real forecast temperatures. It stays empty until the weather has loaded.")
+                if (layer.chartSource == WidgyChartSource.STEPS_WEEK) {
+                    if (telemetry.stepHistory.all { it.second <= 0 }) {
+                        StudioHint("Draws your recorded 7-day step history once steps are counted.")
+                    }
+                } else if (!telemetry.weatherLoaded) {
+                    StudioHint("The chart draws real forecast temperatures. It stays empty until the weather has loaded.")
+                }
             }
 
             WidgyLayerType.ANALOG_CLOCK -> {
@@ -185,6 +212,14 @@ fun LayerLookSection(state: WidgyEditorState, layer: WidgyLayer, wallpaper: List
     val type = layer.type
     val isText = type == WidgyLayerType.TEXT
     SectionCard("Look") {
+        val copied = state.copiedStyle
+        StudioPillRow {
+            StudioPill("Copy style") { state.copyLayerStyle(layer) }
+            StudioPill("Paste style", enabled = copied != null) { state.pasteLayerStyle(setOf(id)) }
+        }
+        if (copied != null) {
+            StudioHint("Copied style: ${copied.name}")
+        }
         if (isText) {
             TextLook(state, layer, wallpaper)
         } else {
@@ -243,6 +278,17 @@ fun LayerLookSection(state: WidgyEditorState, layer: WidgyLayer, wallpaper: List
             state.editLayer(id, "$id:alpha") { it.copy(opacity = v) }
         }
         if (type != WidgyLayerType.TAP_AREA) {
+            SliderRow(
+                "Blur",
+                if (layer.blurDp < 0.5f) "Off" else "${layer.blurDp.toInt()} dp",
+                layer.blurDp,
+                0f..24f
+            ) { v ->
+                state.editLayer(id, "$id:blur") { it.copy(blurDp = if (v < 0.5f) 0f else v) }
+            }
+            if (layer.blurDp >= 0.5f && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                StudioHint("Gaussian blur requires Android 12 or newer; softer fade applied here.")
+            }
             ChoiceRow("Mix with layers below", WidgyBlend.entries, layer.blend, { it.title }) { b ->
                 state.editLayer(id) { it.copy(blend = b) }
             }
@@ -263,6 +309,9 @@ private fun TextLook(state: WidgyEditorState, layer: WidgyLayer, wallpaper: List
     }
     SwitchRow("Italic", layer.italic) { b -> state.editLayer(id) { it.copy(italic = b) } }
     SwitchRow("Underline", layer.underline) { b -> state.editLayer(id) { it.copy(underline = b) } }
+    SwitchRow("Auto-shrink to fit", layer.autoShrink, "Shrinks text when a live value gets too wide") { b ->
+        state.editLayer(id) { it.copy(autoShrink = b) }
+    }
     ChoiceRow("Line up", WidgyTextAlign.entries, layer.textAlign, { it.title }) { a -> state.editLayer(id) { it.copy(textAlign = a) } }
     ChoiceRow("Letters", WidgyTextCase.entries, layer.textCase, { it.title }) { c -> state.editLayer(id) { it.copy(textCase = c) } }
     SliderRow("Letter spacing", "%.1f".format(layer.letterSpacingSp), layer.letterSpacingSp, -2f..20f) { v ->
@@ -353,6 +402,35 @@ fun LayerPositionSection(state: WidgyEditorState, layer: WidgyLayer) {
         SliderRow("Top to bottom", "${(layer.yFraction * 100).toInt()}%", layer.yFraction, 0f..1f) { v ->
             state.editLayer(id, "$id:y") { it.copy(yFraction = v) }
         }
+        StudioHint("Exact % coordinates" + if (!isText) " & size" else "")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            PercentNumberField("X (xPct)", layer.xFraction, 0f, 100f, id, Modifier.weight(1f)) { v ->
+                state.editLayer(id, "$id:xpct") { it.copy(xFraction = v) }
+            }
+            PercentNumberField("Y (yPct)", layer.yFraction, 0f, 100f, id, Modifier.weight(1f)) { v ->
+                state.editLayer(id, "$id:ypct") { it.copy(yFraction = v) }
+            }
+        }
+        if (!isText) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                PercentNumberField("Width (wPct)", layer.widthFraction, 0.5f, 100f, id, Modifier.weight(1f)) { v ->
+                    state.editLayer(id, "$id:wpct") { it.copy(widthFraction = v) }
+                }
+                PercentNumberField("Height (hPct)", layer.heightFraction, 0.5f, 100f, id, Modifier.weight(1f)) { v ->
+                    state.editLayer(id, "$id:hpct") { it.copy(heightFraction = v) }
+                }
+            }
+        }
         StudioHint("Line up with the widget")
         StudioPillRow {
             StudioPill("Left") { lineUpX(0) }
@@ -370,6 +448,63 @@ fun LayerPositionSection(state: WidgyEditorState, layer: WidgyLayer) {
             StudioPill("↓ Down") { nudge(0f, 0.005f) }
         }
     }
+}
+
+@Composable
+private fun PercentNumberField(
+    label: String,
+    fraction: Float,
+    minPct: Float,
+    maxPct: Float,
+    layerId: String,
+    modifier: Modifier = Modifier,
+    onCommit: (Float) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    fun fmt(f: Float): String {
+        val pct = (f * 100f).coerceIn(minPct, maxPct)
+        val rounded = pct.roundToInt()
+        return if (abs(pct - rounded) < 0.05f) rounded.toString()
+        else String.format(Locale.US, "%.1f", pct)
+    }
+    var focused by remember(layerId) { mutableStateOf(false) }
+    var text by remember(layerId) { mutableStateOf(fmt(fraction)) }
+    LaunchedEffect(fraction, focused) {
+        if (!focused) text = fmt(fraction)
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { raw ->
+            val sb = StringBuilder()
+            var dotSeen = false
+            for (c in raw) {
+                if (c.isDigit()) sb.append(c)
+                else if (c == '.' && !dotSeen) {
+                    sb.append(c)
+                    dotSeen = true
+                }
+            }
+            val clean = sb.toString().take(6)
+            text = clean
+            if (clean.isNotEmpty() && !clean.endsWith('.')) {
+                clean.toFloatOrNull()?.let { v ->
+                    onCommit(v.coerceIn(minPct, maxPct) / 100f)
+                }
+            }
+        },
+        label = { Text(label) },
+        suffix = { Text("%") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            text = fmt(fraction)
+            focusManager.clearFocus()
+        }),
+        modifier = modifier.onFocusChanged { fs ->
+            focused = fs.isFocused
+            if (!fs.isFocused) text = fmt(fraction)
+        }
+    )
 }
 
 /** When the layer shows, and whether it can be moved on the preview. */

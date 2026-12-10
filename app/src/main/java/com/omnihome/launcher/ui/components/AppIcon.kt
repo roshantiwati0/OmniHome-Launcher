@@ -22,6 +22,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Work
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import coil.compose.AsyncImage
+import com.omnihome.launcher.data.model.IconLookStyle
+import com.omnihome.launcher.ui.theme.LocalOmniIconLook
+import com.omnihome.launcher.ui.theme.LocalOmniIsLight
+import com.omnihome.launcher.ui.theme.LocalOmniLauncherFont
+import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
+import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,17 +82,13 @@ fun AppIconImage(
     shape: Shape,
     modifier: Modifier = Modifier
 ) {
+    val look = LocalOmniIconLook.current
+    val tokens = LocalOmniTokens.current
+    val isLight = LocalOmniIsLight.current
     val bmp = app?.icon
-    if (bmp != null) {
-        Image(
-            bitmap = bmp,
-            contentDescription = app.displayName,
-            contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
-            modifier = modifier
-                .size(size)
-                .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
-        )
-    } else {
+    val mono = app?.monochromeIcon
+
+    if (bmp == null) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
@@ -94,6 +102,127 @@ fun AppIconImage(
                 fontWeight = FontWeight.Bold,
                 fontSize = (size.value * 0.4f).sp
             )
+        }
+        return
+    }
+
+    when (look) {
+        IconLookStyle.ORIGINAL -> {
+            Image(
+                bitmap = bmp,
+                contentDescription = app.displayName,
+                contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
+                modifier = modifier
+                    .size(size)
+                    .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
+            )
+        }
+        IconLookStyle.MONOCHROME -> {
+            if (mono != null) {
+                val bgCol = if (isLight) tokens.accent.copy(alpha = 0.22f) else Color(0xFF151926)
+                val fgCol = if (isLight) tokens.accent else tokens.accent
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = modifier
+                        .size(size)
+                        .clip(shape)
+                        .background(bgCol)
+                        .border(0.6.dp, tokens.accent.copy(alpha = 0.35f), shape)
+                ) {
+                    Image(
+                        bitmap = mono,
+                        contentDescription = app.displayName,
+                        colorFilter = ColorFilter.tint(fgCol, BlendMode.SrcIn),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(size)
+                    )
+                }
+            } else {
+                val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0.05f) } }
+                Image(
+                    bitmap = bmp,
+                    contentDescription = app.displayName,
+                    colorFilter = ColorFilter.colorMatrix(grayMatrix),
+                    contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
+                    modifier = modifier
+                        .size(size)
+                        .then(if (app.iconPreShaped) Modifier else Modifier.clip(shape))
+                        .border(0.8.dp, tokens.accent.copy(alpha = 0.35f), shape)
+                )
+            }
+        }
+        IconLookStyle.TINTED -> {
+            if (mono != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = modifier
+                        .size(size)
+                        .clip(shape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(tokens.accent.copy(alpha = 0.88f), tokens.accentSecondary.copy(alpha = 0.72f))
+                            )
+                        )
+                ) {
+                    Image(
+                        bitmap = mono,
+                        contentDescription = app.displayName,
+                        colorFilter = ColorFilter.tint(Color.White, BlendMode.SrcIn),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(size)
+                    )
+                }
+            } else {
+                Box(modifier = modifier.size(size).clip(shape)) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = app.displayName,
+                        colorFilter = ColorFilter.tint(tokens.accent.copy(alpha = 0.78f), BlendMode.Color),
+                        contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
+                        modifier = Modifier.size(size)
+                    )
+                }
+            }
+        }
+        IconLookStyle.CLEAR_GLASS -> {
+            val glassTint = ColorFilter.colorMatrix(
+                remember { ColorMatrix().apply { setToSaturation(0.25f) } }
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.34f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.18f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.85f),
+                                Color.White.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.55f)
+                            )
+                        ),
+                        shape = shape
+                    )
+            ) {
+                Image(
+                    bitmap = if (mono != null) mono else bmp,
+                    contentDescription = app.displayName,
+                    colorFilter = if (mono != null) ColorFilter.tint(Color.White.copy(alpha = 0.92f), BlendMode.SrcIn) else glassTint,
+                    alpha = if (mono != null) 0.92f else 0.78f,
+                    contentScale = if (app.iconPreShaped || mono != null) ContentScale.Fit else ContentScale.Crop,
+                    modifier = Modifier.size(size * if (mono != null) 0.96f else 0.78f).clip(shape)
+                )
+            }
         }
     }
 }
@@ -145,7 +274,7 @@ fun IconLabel(
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.Center,
-        style = TextStyle(shadow = LabelShadow),
+        style = TextStyle(shadow = LabelShadow, fontFamily = LocalOmniLauncherFont.current),
         modifier = modifier
     )
 }
@@ -176,6 +305,20 @@ fun AppIconTile(
                         .align(Alignment.TopEnd)
                         .offset(x = 5.dp, y = (-5).dp)
                 )
+                if (app.isWorkProfile) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = (-3).dp, y = 4.dp)
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xE60F172A))
+                            .border(0.6.dp, Color(0x55FFFFFF), CircleShape)
+                    ) {
+                        Icon(Icons.Rounded.Work, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(10.dp))
+                    }
+                }
                 if (app.isLocked) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -215,12 +358,18 @@ fun AppIconButton(
     onLongClick: (Rect) -> Unit,
     modifier: Modifier = Modifier,
     labelColor: Color = Color.White,
-    shape: Shape = iconShapeToCompose(settings.iconShape)
+    shape: Shape = iconShapeToCompose(settings.iconShape),
+    onClickWithBounds: ((Rect) -> Unit)? = null
 ) {
+    val motion = LocalOmniMotion.current
+    val haptic = rememberOmniHaptic()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "press")
-    val haptics = LocalHapticFeedback.current
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = OmniMotion.snappy(motion),
+        label = "press"
+    )
     val bounds = remember { BoundsHolder() }
     AppIconTile(
         app = app,
@@ -238,9 +387,12 @@ fun AppIconButton(
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    haptic(OmniHapticKind.TAP)
+                    if (onClickWithBounds != null) onClickWithBounds(bounds.rect) else onClick()
+                },
                 onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptic(OmniHapticKind.LONG_PRESS)
                     onLongClick(bounds.rect)
                 }
             )
@@ -267,7 +419,7 @@ fun FolderIconImage(
                 modifier = modifier
                     .size(size)
                     .clip(if (style == FolderStyle.IOS_BLUR) RoundedCornerShape(27) else shape)
-                    .background(Color(0x59FFFFFF))
+                    .background(if (LocalOmniLiquidGlass.current) Color(0x3DFFFFFF) else Color(0x59FFFFFF))
                     .border(0.5.dp, Color(0x40FFFFFF), if (style == FolderStyle.IOS_BLUR) RoundedCornerShape(27) else shape)
                     .padding(pad)
             ) {
@@ -329,14 +481,28 @@ fun FolderIconTile(
 ) {
     val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
     val badge = apps.sumOf { it.badgeCount }
+    val customUri = settings.folderCustomIcons[folder.id]
+    val shape = iconShapeToCompose(settings.iconShape)
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
         Box {
-            FolderIconImage(
-                apps = apps,
-                style = folder.style ?: settings.folderStyle,
-                size = iconSize,
-                shape = iconShapeToCompose(settings.iconShape)
-            )
+            if (!customUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = customUri,
+                    contentDescription = folder.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .clip(shape)
+                        .border(0.8.dp, Color(0x40FFFFFF), shape)
+                )
+            } else {
+                FolderIconImage(
+                    apps = apps,
+                    style = folder.style ?: settings.folderStyle,
+                    size = iconSize,
+                    shape = shape
+                )
+            }
             NotificationBadge(
                 count = badge,
                 style = settings.badgeStyle,

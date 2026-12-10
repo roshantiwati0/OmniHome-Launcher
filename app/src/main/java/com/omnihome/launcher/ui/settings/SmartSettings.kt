@@ -18,6 +18,7 @@ import com.omnihome.launcher.ui.home.smart.SmartClockStyle
 import com.omnihome.launcher.ui.home.smart.SmartConfig
 import com.omnihome.launcher.ui.home.smart.SmartFavouritesDialog
 import com.omnihome.launcher.ui.home.smart.SmartFeedsDialog
+import com.omnihome.launcher.ui.home.smart.SmartFoldersDialog
 import com.omnihome.launcher.ui.home.smart.SmartHomeLayout
 import com.omnihome.launcher.ui.home.smart.SmartOps
 import com.omnihome.launcher.ui.home.smart.SmartPage
@@ -30,25 +31,29 @@ fun SmartSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
     val apps by vm.apps.collectAsState()
     val appMap by vm.appMap.collectAsState()
     val cfg = settings.smart
-    // 0 nothing, 1 home apps, 2 categories, 3 pages, 4 feeds. Each is a dialog, so Back closes just that.
+    // 0 nothing, 1 home apps, 2 categories, 3 pages, 4 feeds, 5 home folders, 6 app folders.
     var open by remember { mutableIntStateOf(0) }
     fun set(transform: (SmartConfig) -> SmartConfig) = vm.updateSettings { SmartOps.update(it, transform) }
 
     SectionCard("Smart home page") {
         ChoiceRow("Favourite apps as", SmartHomeLayout.entries.toList(), cfg.homeLayout, { it.title }) { v -> set { it.copy(homeLayout = v) } }
-        if (cfg.homeLayout == SmartHomeLayout.GRID) {
+        if (cfg.homeLayout == SmartHomeLayout.GRID || cfg.homeLayout == SmartHomeLayout.HONEYCOMB) {
             ChoiceRow("Icons in a row", (3..6).toList(), cfg.homeColumns, { "$it" }) { v -> set { it.copy(homeColumns = v) } }
         }
-        if (cfg.homeLayout == SmartHomeLayout.GRID || cfg.homeLayout == SmartHomeLayout.ROW) {
+        if (cfg.homeLayout == SmartHomeLayout.GRID || cfg.homeLayout == SmartHomeLayout.ROW || cfg.homeLayout == SmartHomeLayout.HONEYCOMB) {
             SwitchRow("Names under home icons", cfg.homeLabels) { on -> set { it.copy(homeLabels = on) } }
         }
         if (cfg.homeLayout == SmartHomeLayout.ARC) {
             SwitchRow("Arc for the right hand", cfg.arcRightHand, "Off puts it in the left corner") { on -> set { it.copy(arcRightHand = on) } }
         }
         ClickRow(
-            "Home apps", "Order, add and remove. Hold an icon on the home page for double tap and popup widget.",
+            "Home apps", "Order, add and remove. Hold an icon on the home page for double tap, folders and reorder.",
             value = "${settings.smartHomeKeys.size}"
         ) { open = 1 }
+        ClickRow(
+            "Home folders", "Create, rename and edit folders on the home page",
+            value = "${cfg.homeFolders.size}"
+        ) { open = 5 }
         SwitchRow("Lock the home page", cfg.lockHome, "Holding an icon no longer opens its menu") { on -> set { it.copy(lockHome = on) } }
         SwitchRow("Search bar", cfg.showSearchBar) { on -> set { it.copy(showSearchBar = on) } }
     }
@@ -85,10 +90,17 @@ fun SmartSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
             "Categories", "Add, rename, reorder, choose apps. Each one can have its own sorting.",
             value = "${SmartOps.categories(cfg).size}"
         ) { open = 2 }
+        ClickRow(
+            "App folders", "Group apps into folders shown on the All apps page",
+            value = "${cfg.drawerFolders.size}"
+        ) { open = 6 }
     }
 
     SectionCard("Pages") {
         ClickRow("Page manager", "Turn pages on or off and change their order", value = "${SmartOps.pages(cfg).size}") { open = 3 }
+        ChoiceRow("Widget pages", (1..4).toList(), cfg.widgetPageCount.coerceIn(1, 4), { "$it" }) { v ->
+            set { it.copy(widgetPageCount = v) }
+        }
         ClickRow(
             "News feeds",
             if (SmartPage.FEED in cfg.pages) "Sites the news page reads" else "Turn on the news page in the page manager to see them",
@@ -114,5 +126,7 @@ fun SmartSettingsSection(vm: MainViewModel, settings: LauncherSettings) {
         2 -> SmartCategoriesDialog(vm, settings, apps) { open = 0 }
         3 -> SmartPagesDialog(vm, settings) { open = 0 }
         4 -> SmartFeedsDialog(vm, settings) { open = 0 }
+        5 -> SmartFoldersDialog(vm, settings, apps, isHome = true) { open = 0 }
+        6 -> SmartFoldersDialog(vm, settings, apps, isHome = false) { open = 0 }
     }
 }

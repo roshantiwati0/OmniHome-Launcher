@@ -11,7 +11,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
@@ -30,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
+import com.omnihome.launcher.ui.look.omniLiquidGlass
+import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 
 @Composable
@@ -73,9 +79,12 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(12.dp)
-                .clip(RoundedCornerShape(30.dp))
-                .background(Color(0xF2141824))
-                .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(30.dp))
+                .omniLiquidGlass(
+                    shape = RoundedCornerShape(30.dp),
+                    tokens = tokens,
+                    liquidGlass = LocalOmniLiquidGlass.current,
+                    surfaceAlpha = 0.88f
+                )
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(horizontal = 14.dp, vertical = 16.dp)
         ) {
@@ -103,6 +112,30 @@ fun HomeMenuSheet(vm: MainViewModel, settings: LauncherSettings) {
                 MenuTile(Icons.Rounded.Settings, "Settings") {
                     close()
                     vm.setSettingsOpen(true)
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                MenuTile(Icons.Rounded.Layers, "Workbench") {
+                    close()
+                    vm.setWorkbenchOpen(true)
+                }
+                MenuTile(Icons.Rounded.Tune, "Customize") {
+                    close()
+                    vm.openSettingsTab(1)
+                }
+                if (settings.lockPageEnabled) {
+                    MenuTile(Icons.Rounded.Lock, "Lock page") {
+                        close()
+                        vm.setLockPageOpen(true)
+                    }
+                }
+                MenuTile(Icons.Rounded.VerticalAlignBottom, if (settings.oneHandMode) "Full reach" else "One-hand") {
+                    close()
+                    vm.updateSettings { it.copy(oneHandMode = !it.oneHandMode) }
                 }
             }
 

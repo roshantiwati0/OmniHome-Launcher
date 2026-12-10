@@ -1,6 +1,8 @@
 package com.omnihome.launcher.data.model
 
 import androidx.compose.ui.graphics.ImageBitmap
+import com.omnihome.launcher.ui.components.MotionConfig
+import com.omnihome.launcher.ui.workbench.WorkbenchSet
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -67,7 +69,10 @@ enum class GestureAction(val title: String) {
     OPEN_SETTINGS("OmniHome settings"),
     TOGGLE_TORCH("Flashlight"),
     HOME_MENU("Home menu"),
-    OPEN_APP("Open an app")
+    OPEN_APP("Open an app"),
+    OPEN_WORKBENCH("Workbench"),
+    OPEN_LOCK_PAGE("Lock-style page"),
+    ONE_HAND_MODE("One-hand mode")
 }
 
 @Serializable
@@ -104,10 +109,13 @@ data class AppEntry(
     val latestNotificationText: String? = null,
     val swipeUpKey: String? = null,
     val usageScore: Int = 0,
-    val lastUsed: Long = 0L
+    val lastUsed: Long = 0L,
+    val monochromeIcon: ImageBitmap? = null,
+    val userSerialNumber: Long = 0L,
+    val isWorkProfile: Boolean = false
 ) {
     /** Unique per launcher activity. A package can have several. */
-    val key: String get() = "$packageName/$activityName"
+    val key: String get() = if (isWorkProfile) "$packageName/$activityName#w$userSerialNumber" else "$packageName/$activityName"
     val displayName: String
         get() = customLabel?.takeIf { it.isNotBlank() } ?: label
 }
@@ -143,7 +151,7 @@ data class HomeFolder(
 // ---------------------------------------------------------------- desktop grid
 
 @Serializable
-enum class GridItemType { APP, FOLDER, WIDGET }
+enum class GridItemType { APP, FOLDER, WIDGET, WORKBENCH_SET }
 
 const val DOCK_PAGE = -1
 
@@ -232,7 +240,8 @@ enum class WidgetFont(val title: String) {
     BLACK("Heavy"),
     CASUAL("Casual"),
     SMALL_CAPS("Small caps"),
-    SERIF_MONO("Typewriter")
+    SERIF_MONO("Typewriter"),
+    DOT_MATRIX("Dot Matrix")
 }
 
 @Serializable
@@ -256,7 +265,11 @@ data class WidgetStyle(
     /** Colour wash laid over the background. 0 strength means off. */
     val tintColor: Long = 0xFF0A84FF,
     val tintStrength: Float = 0f,
-    val textScale: Float = 1f
+    val textScale: Float = 1f,
+    val textShadow: Boolean = false,
+    val textAlign: WidgyTextAlign = WidgyTextAlign.CENTER,
+    val photoFilter: String = "none",
+    val photoAlign: String = "center"
 )
 
 /** A second design that replaces a built-in widget between two times of the day. */
@@ -269,7 +282,9 @@ data class TimedWidgetRule(
     /** 1 = Monday … 7 = Sunday. Empty means every day. */
     val days: List<Int> = emptyList(),
     val enabled: Boolean = true,
-    val widget: WidgetInstance
+    val widget: WidgetInstance,
+    /** "time", "rain", "clear", "cloudy", "cold", "hot" */
+    val weatherRule: String = "time"
 )
 
 @Serializable
@@ -290,7 +305,10 @@ data class WidgetInstance(
     val options: Map<String, String> = emptyMap(),
     val tapAction: GestureAction = GestureAction.NONE,
     val tapPackage: String? = null,
-    val timedRules: List<TimedWidgetRule> = emptyList()
+    val timedRules: List<TimedWidgetRule> = emptyList(),
+    val tapUrl: String = "",
+    val tapShortcutPkg: String? = null,
+    val tapShortcutId: String? = null
 )
 
 @Serializable
@@ -344,7 +362,8 @@ enum class WidgyTextCase(val title: String) {
 enum class WidgyChartSource(val title: String) {
     HOURLY_TEMP("Next hours"),
     DAILY_MAX("Daily high"),
-    DAILY_MIN("Daily low")
+    DAILY_MIN("Daily low"),
+    STEPS_WEEK("Steps (7 days)")
 }
 
 @Serializable
@@ -459,7 +478,10 @@ data class WidgyLayer(
     val tapExtra: WidgyTapExtra = WidgyTapExtra.NONE,
     val tapUrl: String = "",
     val visibleWhen: WidgyCondition = WidgyCondition.ALWAYS,
-    val blend: WidgyBlend = WidgyBlend.NORMAL
+    val blend: WidgyBlend = WidgyBlend.NORMAL,
+    val autoShrink: Boolean = false,
+    val blurDp: Float = 0f,
+    val imageFilter: String = "none"
 )
 
 @Serializable
@@ -493,7 +515,9 @@ data class TodoItem(
     val text: String,
     val done: Boolean = false,
     /** Day the task is due, as an epoch day. 0 means no date. */
-    val dueEpochDay: Long = 0L
+    val dueEpochDay: Long = 0L,
+    val listId: String = "",
+    val reminderAtMillis: Long = 0L
 )
 
 @Serializable
@@ -506,7 +530,11 @@ data class GestureConfig(
     val twoFingerSwipeDown: GestureAction = GestureAction.QUICK_SETTINGS,
     val pinchIn: GestureAction = GestureAction.HOME_MENU,
     val pinchOut: GestureAction = GestureAction.OPEN_SEARCH,
-    val homeButton: GestureAction = GestureAction.NONE
+    val homeButton: GestureAction = GestureAction.NONE,
+    val appKeys: Map<String, String> = emptyMap(),
+    val shakeAction: GestureAction = GestureAction.NONE,
+    val volumeUpHoldAction: GestureAction = GestureAction.NONE,
+    val volumeDownHoldAction: GestureAction = GestureAction.NONE
 )
 
 @Serializable
@@ -603,7 +631,24 @@ data class LauncherSettings(
     /** Install a fetched update without asking, where the phone allows it. */
     val updateSilentInstall: Boolean = false,
     val lastUpdateCheck: Long = 0L,
-    val skippedVersionCode: Long = 0L
+    val skippedVersionCode: Long = 0L,
+    val motion: MotionConfig = MotionConfig(),
+    val look: LookConfig = LookConfig(),
+    val edgePanel: EdgePanelConfig = EdgePanelConfig(),
+    val workbenchSets: List<WorkbenchSet> = emptyList(),
+    val recentWorkbenchSetIds: List<String> = emptyList(),
+    val workbenchGuideShown: Boolean = false,
+    val atomicCards: Map<String, AtomicCardConfig> = emptyMap(),
+    val bigFolders: List<String> = emptyList(),
+    val folderCustomIcons: Map<String, String> = emptyMap(),
+    val routines: List<LauncherRoutine> = emptyList(),
+    val savedLayouts: List<SavedHomeLayout> = emptyList(),
+    val lockPageEnabled: Boolean = false,
+    val oneHandMode: Boolean = false,
+    val allowLandscape: Boolean = false,
+    val searchEngine: WebSearchEngine = WebSearchEngine.GOOGLE,
+    val todoLists: Map<String, List<TodoItem>> = emptyMap(),
+    val hideNotificationPreviews: Boolean = false
 )
 
 fun defaultWidgyTemplates(): List<WidgyWidgetConfig> = listOf(
@@ -648,6 +693,11 @@ data class ContactSearchResult(
     val phoneNumber: String
 )
 
+data class NotificationActionItem(
+    val title: String,
+    val actionId: String
+)
+
 data class NotificationPreview(
     val packageName: String,
     val appName: String,
@@ -655,7 +705,9 @@ data class NotificationPreview(
     val text: String,
     val timestampMillis: Long,
     val canReply: Boolean,
-    val key: String
+    val key: String,
+    val actions: List<NotificationActionItem> = emptyList(),
+    val avatar: ImageBitmap? = null
 )
 
 data class MediaPlaybackState(
@@ -713,5 +765,8 @@ data class SystemTelemetry(
     val wifiOn: Boolean = false,
     val bluetoothOn: Boolean = false,
     val mobileDataOn: Boolean = false,
-    val airplaneOn: Boolean = false
+    val airplaneOn: Boolean = false,
+    val earphonesConnected: Boolean = false,
+    val stepHistory: List<Pair<String, Int>> = emptyList(),
+    val appScreenTimeMs: Map<String, Long> = emptyMap()
 )

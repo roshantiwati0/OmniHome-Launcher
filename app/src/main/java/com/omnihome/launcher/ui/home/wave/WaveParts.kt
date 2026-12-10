@@ -5,6 +5,7 @@ import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -30,13 +31,23 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import com.omnihome.launcher.ui.home.smart.SmartWeatherPanel
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -71,7 +82,7 @@ import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.longPressOverChildren
-import com.omnihome.launcher.ui.home.WidgetColumn
+import com.omnihome.launcher.ui.theme.LocalOmniIsLight
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.widgets.WidgetView
 import com.omnihome.launcher.ui.widgets.listHeight
@@ -88,7 +99,9 @@ class WaveLook(
     val accent: Color,
     val right: Boolean,
     val iconFilter: ColorFilter?,
-    val rowGap: Dp
+    val rowGap: Dp,
+    val center: Boolean = false,
+    val iconLook: WaveIconLook = WaveIconLook.ORIGINAL
 ) {
     val shadow: TextStyle = TextStyle(shadow = LabelShadow, fontFamily = font)
     fun sp(base: Float): TextUnit = (base * scale).sp
@@ -116,6 +129,7 @@ fun waveIconFilter(look: WaveIconLook, accent: Color): ColorFilter? = when (look
             )
         )
     }
+    WaveIconLook.THEMED -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.08f) })
 }
 
 @Composable
@@ -129,14 +143,77 @@ fun rememberWaveLook(settings: LauncherSettings): WaveLook {
             accent = if (cfg.accentHighlights) readable(themeAccent) else Color.White,
             right = cfg.align == WaveAlign.RIGHT,
             iconFilter = waveIconFilter(cfg.iconLook, themeAccent),
-            rowGap = cfg.rowSpacingDp.coerceIn(2, 20).dp
+            rowGap = cfg.rowSpacingDp.coerceIn(2, 20).dp,
+            center = cfg.align == WaveAlign.CENTER,
+            iconLook = cfg.iconLook
         )
     }
 }
 
-/** App picture for the Wave list: the normal one, or grey / tinted when the user chose that. */
+/** App picture for the Wave list: original, grey, highlight-tinted, or Material themed. */
 @Composable
-fun WaveIcon(app: AppEntry, size: Dp, shape: Shape, filter: ColorFilter?, modifier: Modifier = Modifier) {
+fun WaveIcon(
+    app: AppEntry,
+    size: Dp,
+    shape: Shape,
+    filter: ColorFilter?,
+    modifier: Modifier = Modifier,
+    iconLook: WaveIconLook = WaveIconLook.ORIGINAL
+) {
+    if (iconLook == WaveIconLook.THEMED) {
+        val scheme = MaterialTheme.colorScheme
+        val isLight = LocalOmniIsLight.current
+        val container = lerp(scheme.surfaceVariant, scheme.primary, if (isLight) 0.18f else 0.16f)
+        val fg = if (isLight) scheme.primary else lerp(scheme.primary, Color.White, 0.35f)
+        val stroke = scheme.primary.copy(alpha = 0.42f)
+        val mono = app.monochromeIcon
+        if (mono != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(container)
+                    .border(0.75.dp, stroke, shape)
+            ) {
+                Image(
+                    bitmap = mono,
+                    contentDescription = app.displayName,
+                    colorFilter = ColorFilter.tint(fg, BlendMode.SrcIn),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(size)
+                )
+            }
+            return
+        }
+        val bmp = app.icon
+        if (bmp != null) {
+            val gray = remember { ColorMatrix().apply { setToSaturation(0.08f) } }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(container)
+                    .border(0.75.dp, stroke, shape)
+            ) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = app.displayName,
+                    colorFilter = ColorFilter.colorMatrix(gray),
+                    contentScale = if (app.iconPreShaped) ContentScale.Fit else ContentScale.Crop,
+                    alpha = 0.88f,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(scheme.primary.copy(alpha = 0.20f))
+                )
+            }
+            return
+        }
+    }
     val bmp = app.icon
     if (bmp == null || filter == null) {
         AppIconImage(app, size, shape, modifier)
@@ -171,8 +248,13 @@ fun WaveHeader(t: SystemTelemetry, settings: LauncherSettings, look: WaveLook, v
     val plain = remember { MutableInteractionSource() }
     val soft = Color(0xD9FFFFFF)
     val alarm = remember(t.hours, t.minutes, cfg.showAlarm) { if (cfg.showAlarm) nextAlarmText(context) else null }
+    var weatherOpen by remember { mutableStateOf(false) }
     Column(
-        horizontalAlignment = if (look.right) Alignment.End else Alignment.Start,
+        horizontalAlignment = when {
+            look.center -> Alignment.CenterHorizontally
+            look.right -> Alignment.End
+            else -> Alignment.Start
+        },
         modifier = Modifier.fillMaxWidth()
     ) {
         if (cfg.showDate) {
@@ -199,13 +281,17 @@ fun WaveHeader(t: SystemTelemetry, settings: LauncherSettings, look: WaveLook, v
                 }
             }
         }
-        if (cfg.showWeather || cfg.showBattery) {
+        val btPercent = t.bluetoothBatteryPercent
+        val hasEarbuds = btPercent != null && (t.earphonesConnected || t.bluetoothDeviceName.isNotBlank())
+        val showEarbudsInHeader = hasEarbuds && (cfg.showBattery || !cfg.showMedia)
+        val showBatteryBlock = cfg.showBattery || showEarbudsInHeader
+        if (cfg.showWeather || showBatteryBlock) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (cfg.showWeather) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable(interactionSource = plain, indication = null) {
-                            if (t.weatherLoaded) vm.telemetryProvider.refreshWeatherAsync(force = true) else vm.requestPermission("location")
+                            if (t.weatherLoaded) weatherOpen = true else vm.requestPermission("location")
                         }
                     ) {
                         if (t.weatherLoaded) {
@@ -219,7 +305,7 @@ fun WaveHeader(t: SystemTelemetry, settings: LauncherSettings, look: WaveLook, v
                         }
                     }
                 }
-                if (cfg.showWeather && cfg.showBattery) {
+                if (cfg.showWeather && showBatteryBlock) {
                     Text("   •   ", color = soft, fontSize = look.sp(14f), style = look.shadow)
                 }
                 if (cfg.showBattery) {
@@ -228,6 +314,15 @@ fun WaveHeader(t: SystemTelemetry, settings: LauncherSettings, look: WaveLook, v
                         color = if (!t.isCharging && t.batteryPercent <= 15) Color(0xFFFF8A80) else soft,
                         fontSize = look.sp(14f), style = look.shadow, maxLines = 1
                     )
+                }
+                if (showEarbudsInHeader && btPercent != null) {
+                    if (cfg.showBattery) Spacer(Modifier.width(8.dp))
+                    val btTint = if (btPercent <= 15) Color(0xFFFF8A80) else soft
+                    val btName = t.bluetoothDeviceName.trim().takeIf { it.isNotEmpty() && !it.equals("Bluetooth", ignoreCase = true) }
+                    val btLabel = if (btName != null) "$btName $btPercent%" else "$btPercent%"
+                    Icon(Icons.Rounded.Headphones, "Earbuds battery", tint = btTint, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(btLabel, color = btTint, fontSize = look.sp(13f), style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -266,15 +361,27 @@ fun WaveHeader(t: SystemTelemetry, settings: LauncherSettings, look: WaveLook, v
             }
         }
     }
-}
+    if (weatherOpen) {
+        SmartWeatherPanel(vm) { weatherOpen = false }
+    }}
 
 /** What is playing right now, with previous, play or pause, and next. */
 @Composable
-fun WaveMediaStrip(media: MediaPlaybackState, look: WaveLook, vm: MainViewModel, modifier: Modifier = Modifier) {
+fun WaveMediaStrip(
+    media: MediaPlaybackState,
+    look: WaveLook,
+    vm: MainViewModel,
+    modifier: Modifier = Modifier,
+    telemetry: SystemTelemetry? = null,
+    showEarbudsBattery: Boolean = false
+) {
     if (!media.hasSession) return
     val plain = remember { MutableInteractionSource() }
     val open = { media.packageName?.let { vm.launchPackage(it) } }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth()) {
+    val btPercent = telemetry?.bluetoothBatteryPercent
+    val showBt = showEarbudsBattery && btPercent != null && (telemetry?.earphonesConnected == true || telemetry?.bluetoothDeviceName?.isNotBlank() == true)
+    Column(modifier = modifier.fillMaxWidth()) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         val art = media.artwork
         if (art != null) {
             Image(
@@ -298,11 +405,25 @@ fun WaveMediaStrip(media: MediaPlaybackState, look: WaveLook, vm: MainViewModel,
                 media.title, color = Color.White, fontSize = look.sp(14f), fontWeight = FontWeight.Medium,
                 style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            if (media.artist.isNotBlank()) {
-                Text(
-                    media.artist, color = Color(0xCCFFFFFF), fontSize = look.sp(12f),
-                    style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+            if (media.artist.isNotBlank() || showBt) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (media.artist.isNotBlank()) {
+                        Text(
+                            media.artist, color = Color(0xCCFFFFFF), fontSize = look.sp(12f),
+                            style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    if (showBt && btPercent != null) {
+                        if (media.artist.isNotBlank()) Spacer(Modifier.width(8.dp))
+                        val btTint = if (btPercent <= 15) Color(0xFFFF8A80) else Color(0xD9FFFFFF)
+                        val btName = telemetry?.bluetoothDeviceName?.trim()?.takeIf { it.isNotEmpty() && !it.equals("Bluetooth", ignoreCase = true) }
+                        val btLabel = if (btName != null) "$btName $btPercent%" else "$btPercent%"
+                        Icon(Icons.Rounded.Headphones, "Earbuds battery", tint = btTint, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(btLabel, color = btTint, fontSize = look.sp(11f), style = look.shadow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
         Icon(
@@ -332,6 +453,20 @@ fun WaveMediaStrip(media: MediaPlaybackState, look: WaveLook, vm: MainViewModel,
                 .padding(5.dp)
         )
     }
+    if (media.durationMs > 0L) {
+        val frac = (media.positionMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
+        Slider(
+            value = frac,
+            onValueChange = { p -> OmniNotificationListenerService.seekTo((p * media.durationMs).toLong()) },
+            colors = SliderDefaults.colors(
+                thumbColor = look.accent,
+                activeTrackColor = look.accent,
+                inactiveTrackColor = Color(0x40FFFFFF)
+            ),
+            modifier = Modifier.fillMaxWidth().height(26.dp)
+        )
+    }
+}
 }
 
 fun waveWidgetName(widget: WidgetInstance, settings: LauncherSettings): String {
@@ -344,21 +479,57 @@ fun waveWidgetName(widget: WidgetInstance, settings: LauncherSettings): String {
     }
 }
 
+fun waveWidgetHeight(widget: WidgetInstance, settings: LauncherSettings, stacked: Boolean = false): Dp {
+    val override = settings.wave.widgetHeights[widget.id]
+    if (override != null) return override.coerceIn(60, 360).dp
+    val base = widget.listHeight(settings.customWidgyConfigs).value
+    return (if (stacked) base.coerceIn(60f, 220f) else base.coerceIn(60f, 360f)).dp
+}
+
 /**
- * The widgets above the favourites. Several widgets share one place:
- * swipe sideways to go through them. Long press opens the widget menu.
+ * The widgets above the favourites. Stacked mode puts them in a horizontal pager;
+ * unstacked mode renders all assigned widgets vertically with per-widget height support.
+ * Long press opens the widget menu.
  */
 @Composable
-fun WaveWidgetStack(widgetIds: List<String>, settings: LauncherSettings, vm: MainViewModel, modifier: Modifier = Modifier) {
+fun WaveWidgetStack(
+    widgetIds: List<String>,
+    settings: LauncherSettings,
+    vm: MainViewModel,
+    modifier: Modifier = Modifier,
+    onWidgetMenu: ((WidgetInstance, Rect) -> Unit)? = null
+) {
     val widgets = widgetIds.mapNotNull { id -> settings.widgets.firstOrNull { it.id == id } }
     if (widgets.isEmpty()) return
+    val haptics = LocalHapticFeedback.current
+    fun openMenu(widget: WidgetInstance, rect: Rect) {
+        if (onWidgetMenu != null) onWidgetMenu(widget, rect)
+        else vm.showWidgetMenu(WidgetMenuRequest(widget.id, rect))
+    }
     if (widgets.size == 1 || !settings.wave.widgetStack) {
-        WidgetColumn(widgets.take(2).map { it.id }, settings, vm, modifier)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier) {
+            widgets.forEach { widget ->
+                key(widget.id) {
+                    val bounds = remember { BoundsHolder() }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(waveWidgetHeight(widget, settings, stacked = false))
+                            .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
+                            .longPressOverChildren(widget.id) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                openMenu(widget, bounds.rect)
+                            }
+                    ) {
+                        WidgetView(widget, vm, Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
         return
     }
-    val haptics = LocalHapticFeedback.current
     val pager = rememberPagerState(pageCount = { widgets.size })
-    val tallest = widgets.maxOf { it.listHeight(settings.customWidgyConfigs).value }.coerceIn(60f, 210f)
+    val tallest = widgets.maxOf { waveWidgetHeight(it, settings, stacked = true).value }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
         HorizontalPager(
             state = pager,
@@ -377,7 +548,7 @@ fun WaveWidgetStack(widgetIds: List<String>, settings: LauncherSettings, vm: Mai
                             .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
                             .longPressOverChildren(widget.id) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                vm.showWidgetMenu(WidgetMenuRequest(widget.id, bounds.rect))
+                                openMenu(widget, bounds.rect)
                             }
                     ) {
                         WidgetView(widget, vm, Modifier.fillMaxSize())

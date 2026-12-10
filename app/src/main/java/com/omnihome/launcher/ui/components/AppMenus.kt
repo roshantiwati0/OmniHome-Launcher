@@ -56,6 +56,7 @@ import com.omnihome.launcher.data.model.AppEntry
 import com.omnihome.launcher.data.model.GridItemType
 import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.NotificationPreview
+import com.omnihome.launcher.data.model.ReadyWidgetKind
 import com.omnihome.launcher.data.model.ShortcutEntry
 import com.omnihome.launcher.data.model.DOCK_PAGE
 import com.omnihome.launcher.services.OmniNotificationListenerService
@@ -77,13 +78,14 @@ fun AnchoredPopup(
 ) {
     val density = LocalDensity.current
     val tokens = LocalOmniTokens.current
+    val motion = LocalOmniMotion.current
     val margin = with(density) { 10.dp.roundToPx() }
     val gap = with(density) { 6.dp.roundToPx() }
     val topSafe = WindowInsets.statusBars.getTop(density) + margin
     val bottomSafe = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density)) + margin
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    val scale by animateFloatAsState(if (shown) 1f else 0.86f, spring(dampingRatio = 0.72f, stiffness = 520f), label = "popScale")
+    val scale by animateFloatAsState(if (shown) 1f else 0.86f, OmniMotion.menu(motion), label = "popScale")
     val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "popAlpha")
     val shape = RoundedCornerShape(22.dp)
 
@@ -188,8 +190,13 @@ fun MenuHeader(title: String, subtitle: String? = null, leading: @Composable (()
 
 /** One notification with tap-to-open, dismiss and, where the app allows it, reply. */
 @Composable
-fun NotificationCard(n: NotificationPreview, modifier: Modifier = Modifier, onOpened: () -> Unit = {}) {
-    var replying by remember(n.key) { mutableStateOf(false) }
+fun NotificationCard(
+    n: NotificationPreview,
+    modifier: Modifier = Modifier,
+    onOpened: () -> Unit = {},
+    hidePreview: Boolean = false
+) {
+    var replying by remember(n.key, hidePreview) { mutableStateOf(false) }
     var reply by remember(n.key) { mutableStateOf("") }
     Column(
         modifier = modifier
@@ -203,13 +210,27 @@ fun NotificationCard(n: NotificationPreview, modifier: Modifier = Modifier, onOp
             .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val avatar = if (hidePreview) null else n.avatar
+            if (avatar != null) {
+                Image(
+                    bitmap = avatar,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(end = 9.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                )
+            }
             Column(Modifier.weight(1f)) {
-                Text(n.title.ifBlank { n.appName }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (n.text.isNotBlank()) {
+                val titleText = if (hidePreview) n.appName.ifBlank { "Notification" } else n.title.ifBlank { n.appName }
+                Text(titleText, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hidePreview) {
+                    Text("Notification hidden", color = Color(0xFF94A3B8), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (n.text.isNotBlank()) {
                     Text(n.text, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (n.canReply) {
+            if (!hidePreview && n.canReply) {
                 Icon(
                     Icons.Rounded.Reply, "Reply", tint = Color.White,
                     modifier = Modifier
@@ -229,7 +250,33 @@ fun NotificationCard(n: NotificationPreview, modifier: Modifier = Modifier, onOp
                     .padding(6.dp)
             )
         }
-        if (replying) {
+        if (!hidePreview && n.actions.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                n.actions.forEach { act ->
+                    Text(
+                        text = act.title,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x28FFFFFF))
+                            .clickable {
+                                OmniNotificationListenerService.triggerNotificationAction(act.actionId)
+                                onOpened()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+        if (!hidePreview && replying) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -330,7 +377,12 @@ fun AppMenuOverlay(vm: MainViewModel, mode: HomeMode) {
         )
         val mine = notifications.filter { it.packageName == app.packageName }.take(2)
         mine.forEach { n ->
-            NotificationCard(n, Modifier.padding(horizontal = 10.dp, vertical = 3.dp), onOpened = close)
+            NotificationCard(
+                n = n,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                onOpened = close,
+                hidePreview = settings.hideNotificationPreviews
+            )
         }
         if (shortcuts.isNotEmpty()) {
             MenuDivider()
@@ -366,6 +418,62 @@ fun AppMenuOverlay(vm: MainViewModel, mode: HomeMode) {
             MenuRow(Icons.Rounded.VerticalAlignBottom, "Add to dock") {
                 vm.addAppToDock(mode, key)
                 close()
+            }
+        }
+        MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
+            vm.openInWorkbench(key)
+            close()
+        }
+        var showCardSizes by remember(gridItemId, key) { mutableStateOf(false) }
+        var showAtomicWidgets by remember(gridItemId, key) { mutableStateOf(false) }
+        val cardCfg = settings.atomicCards[gridItemId]
+        val isBigCard = gridItemId != null && (cardCfg != null || settings.atomicCards.containsKey(key))
+        if (gridItemId != null && (mode == HomeMode.GRID || mode == HomeMode.IOS)) {
+            MenuRow(Icons.Rounded.Widgets, "Make big card") {
+                showCardSizes = !showCardSizes
+            }
+            if (showCardSizes) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    listOf("1x1" to (1 to 1), "2x1" to (2 to 1), "2x2" to (2 to 2), "4x2" to (4 to 2)).forEach { (label, sz) ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                vm.setAtomicCardSize(mode, gridItemId, key, sz.first, sz.second)
+                                close()
+                            },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+            if (isBigCard) {
+                MenuRow(Icons.Rounded.Palette, "Pair built-in widget") {
+                    showAtomicWidgets = !showAtomicWidgets
+                }
+                if (showAtomicWidgets) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        FilterChip(
+                            selected = cardCfg?.widgetKind == null,
+                            onClick = { vm.setAtomicCardWidget(gridItemId, key, null); close() },
+                            label = { Text("None", fontSize = 11.sp) }
+                        )
+                        ReadyWidgetKind.entries.take(10).forEach { kind ->
+                            FilterChip(
+                                selected = cardCfg?.widgetKind == kind,
+                                onClick = { vm.setAtomicCardWidget(gridItemId, key, kind); close() },
+                                label = { Text(kind.title, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
             }
         }
         MenuRow(Icons.Rounded.Edit, "Edit") {
