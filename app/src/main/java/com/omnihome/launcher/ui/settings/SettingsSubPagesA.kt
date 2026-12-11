@@ -3,8 +3,10 @@ package com.omnihome.launcher.ui.settings
 import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,11 +23,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +45,7 @@ import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.*
 import com.omnihome.launcher.ui.components.*
 import com.omnihome.launcher.ui.theme.BuiltInThemePacks
+import com.omnihome.launcher.ui.theme.LocalOmniIsLight
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import kotlinx.coroutines.delay
@@ -456,6 +468,8 @@ private fun AnimationPreviewBox(
     previewApps: List<AppEntry>
 ) {
     val tokens = LocalOmniTokens.current
+    val isLight = LocalOmniIsLight.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val appProgress = remember { Animatable(0f) }
     val homeScale = remember { Animatable(1f) }
@@ -464,18 +478,39 @@ private fun AnimationPreviewBox(
     val iconPulse = remember { Animatable(1f) }
     var stageLabel by remember { mutableStateOf("Tap box to preview open & close") }
     var running by remember { mutableStateOf(false) }
+    var hideFirstIcon by remember { mutableStateOf(false) }
+    var previewBounds by remember { mutableStateOf(Rect.Zero) }
+    var firstIconBounds by remember { mutableStateOf(Rect.Zero) }
+
+    val targetApp = previewApps.firstOrNull()
+    val iconShape = iconShapeToCompose(settings.iconShape)
+    val cardColor = remember(targetApp?.key, isLight) {
+        AppIconColorCache.colorFor(targetApp, isLight)
+    }
+    val useIconZoomOpen = motion.appLaunchAnim == AppLaunchAnimStyle.ICON_ZOOM
+    val useIconZoomClose = motion.appCloseAnim == AppCloseAnimStyle.ICON_ZOOM
 
     fun playPreview() {
         if (running) return
         running = true
         scope.launch {
             try {
-                val dur = OmniMotion.durationMs(motion, 320)
+                val dur = OmniMotion.durationMs(motion, 300)
+                val speed = motion.speedScale.coerceIn(0.5f, 2f)
                 // 1. Open phase
                 stageLabel = "Opening (${motion.appLaunchAnim.title})"
                 if (motion.reduceMotion || motion.appLaunchAnim == AppLaunchAnimStyle.NONE) {
                     appProgress.snapTo(1f)
                     delay(320L)
+                } else if (useIconZoomOpen) {
+                    hideFirstIcon = true
+                    appProgress.snapTo(0f)
+                    val openSpec = spring<Float>(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = (640f / (speed * speed)).coerceIn(120f, 3200f),
+                        visibilityThreshold = 0.002f
+                    )
+                    appProgress.animateTo(1f, openSpec)
                 } else {
                     val targetHomeScale = when (motion.appLaunchAnim) {
                         AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP, AppLaunchAnimStyle.IOS_ZOOM, AppLaunchAnimStyle.ZOOM -> 1.07f
@@ -495,70 +530,89 @@ private fun AnimationPreviewBox(
                 delay(420L)
                 // 3. Close phase (return home + icon pulse)
                 stageLabel = "Closing (${motion.appCloseAnim.title})"
-                appProgress.animateTo(0f, tween(OmniMotion.durationMs(motion, 220), easing = FastOutSlowInEasing))
-                if (!motion.reduceMotion) {
-                    when (motion.appCloseAnim) {
-                        AppCloseAnimStyle.ZOOM_IN -> {
-                            homeScale.snapTo(1.08f)
-                            homeAlpha.snapTo(0.78f)
-                            homeOffsetY.snapTo(0f)
-                            val j1 = launch { homeScale.animateTo(1f, motion.spatialSpring()) }
-                            val j2 = launch { homeAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
-                            val j3 = launch {
-                                iconPulse.animateTo(1.18f, tween(130))
-                                iconPulse.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 520f))
-                            }
-                            j1.join(); j2.join(); j3.join()
-                        }
-                        AppCloseAnimStyle.FADE -> {
-                            homeScale.snapTo(1f)
-                            homeAlpha.snapTo(0.25f)
-                            homeOffsetY.snapTo(0f)
-                            val j1 = launch { homeAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
-                            val j2 = launch {
-                                iconPulse.animateTo(1.18f, tween(130))
-                                iconPulse.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 520f))
-                            }
-                            j1.join(); j2.join()
-                        }
-                        AppCloseAnimStyle.SLIDE_DOWN -> {
-                            homeScale.snapTo(1f)
-                            homeAlpha.snapTo(0.45f)
-                            homeOffsetY.snapTo(-32f)
-                            val j1 = launch { homeOffsetY.animateTo(0f, motion.spatialSpring()) }
-                            val j2 = launch { homeAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
-                            val j3 = launch {
-                                iconPulse.animateTo(1.18f, tween(130))
-                                iconPulse.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 520f))
-                            }
-                            j1.join(); j2.join(); j3.join()
-                        }
-                        AppCloseAnimStyle.NONE -> {
-                            homeScale.snapTo(1f)
-                            homeAlpha.snapTo(1f)
-                            homeOffsetY.snapTo(0f)
-                        }
-                    }
+                if (!motion.reduceMotion && useIconZoomClose) {
+                    hideFirstIcon = true
+                    appProgress.snapTo(1f)
+                    val closeSpec = spring<Float>(
+                        dampingRatio = 0.96f,
+                        stiffness = (430f / (speed * speed)).coerceIn(90f, 2400f),
+                        visibilityThreshold = 0.002f
+                    )
+                    appProgress.animateTo(0f, closeSpec)
+                    hideFirstIcon = false
+                    iconPulse.animateTo(1.06f, tween(110))
+                    iconPulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 560f))
                 } else {
-                    homeScale.snapTo(1f)
-                    homeAlpha.snapTo(1f)
-                    homeOffsetY.snapTo(0f)
+                    hideFirstIcon = false
+                    appProgress.animateTo(0f, tween(OmniMotion.durationMs(motion, 220), easing = FastOutSlowInEasing))
+                    if (!motion.reduceMotion) {
+                        when (motion.appCloseAnim) {
+                            AppCloseAnimStyle.ZOOM_IN -> {
+                                homeScale.snapTo(1.08f)
+                                homeAlpha.snapTo(0.78f)
+                                homeOffsetY.snapTo(0f)
+                                val j1 = launch { homeScale.animateTo(1f, motion.spatialSpring()) }
+                                val j2 = launch { homeAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
+                                val j3 = launch {
+                                    iconPulse.animateTo(1.06f, tween(110))
+                                    iconPulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 560f))
+                                }
+                                j1.join(); j2.join(); j3.join()
+                            }
+                            AppCloseAnimStyle.FADE -> {
+                                homeScale.snapTo(1f)
+                                homeAlpha.snapTo(0.25f)
+                                homeOffsetY.snapTo(0f)
+                                val j1 = launch { homeAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
+                                val j2 = launch {
+                                    iconPulse.animateTo(1.06f, tween(110))
+                                    iconPulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 560f))
+                                }
+                                j1.join(); j2.join()
+                            }
+                            AppCloseAnimStyle.SLIDE_DOWN -> {
+                                homeScale.snapTo(1f)
+                                homeAlpha.snapTo(0.45f)
+                                homeOffsetY.snapTo(-32f)
+                                val j1 = launch { homeOffsetY.animateTo(0f, motion.spatialSpring()) }
+                                val j2 = launch { homeAlpha.animateTo(1f, tween(OmniMotion.durationMs(motion, 260))) }
+                                val j3 = launch {
+                                    iconPulse.animateTo(1.06f, tween(110))
+                                    iconPulse.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 560f))
+                                }
+                                j1.join(); j2.join(); j3.join()
+                            }
+                            AppCloseAnimStyle.ICON_ZOOM,
+                            AppCloseAnimStyle.NONE -> {
+                                homeScale.snapTo(1f)
+                                homeAlpha.snapTo(1f)
+                                homeOffsetY.snapTo(0f)
+                            }
+                        }
+                    } else {
+                        homeScale.snapTo(1f)
+                        homeAlpha.snapTo(1f)
+                        homeOffsetY.snapTo(0f)
+                    }
                 }
             } finally {
+                hideFirstIcon = false
+                homeScale.snapTo(1f)
+                homeAlpha.snapTo(1f)
+                homeOffsetY.snapTo(0f)
                 stageLabel = "Tap box to preview open & close"
                 running = false
             }
         }
     }
 
-    val targetApp = previewApps.firstOrNull()
-    val iconShape = iconShapeToCompose(settings.iconShape)
     val t = appProgress.value
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(210.dp)
+            .onGloballyPositioned { if (it.isAttached) previewBounds = it.boundsInRoot() }
             .clip(RoundedCornerShape(24.dp))
             .background(tokens.wallpaperBrush)
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
@@ -570,10 +624,13 @@ private fun AnimationPreviewBox(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    transformOrigin = TransformOrigin(0.24f, 0.45f)
-                    scaleX = homeScale.value
-                    scaleY = homeScale.value
-                    alpha = homeAlpha.value
+                    val iconZoomActive = (useIconZoomOpen && stageLabel.startsWith("Opening")) ||
+                        (useIconZoomClose && hideFirstIcon)
+                    transformOrigin = if (useIconZoomOpen || useIconZoomClose) TransformOrigin.Center else TransformOrigin(0.24f, 0.45f)
+                    val p = appProgress.value
+                    scaleX = if (iconZoomActive) 1f - 0.06f * p else homeScale.value
+                    scaleY = if (iconZoomActive) 1f - 0.06f * p else homeScale.value
+                    alpha = if (iconZoomActive) 1f - 0.35f * p else homeAlpha.value
                     translationY = homeOffsetY.value
                 }
                 .padding(16.dp)
@@ -617,9 +674,15 @@ private fun AnimationPreviewBox(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .then(
+                                if (i == 0) {
+                                    Modifier.onGloballyPositioned { if (it.isAttached) firstIconBounds = it.boundsInRoot() }
+                                } else Modifier
+                            )
                             .graphicsLayer {
                                 scaleX = s
                                 scaleY = s
+                                alpha = if (i == 0 && hideFirstIcon) 0f else 1f
                             }
                             .size(46.dp)
                             .clip(iconShape)
@@ -643,56 +706,119 @@ private fun AnimationPreviewBox(
             )
         }
 
-        // Launched miniature App overlay driven by chosen open animation style
+        // Launched miniature App overlay driven by chosen open/close animation style
         if (t > 0.005f) {
-            val cardAlpha = when (motion.appLaunchAnim) {
-                AppLaunchAnimStyle.NONE -> 1f
-                else -> t.coerceIn(0f, 1f)
-            }
-            val (sx, sy, offY, corner) = when (motion.appLaunchAnim) {
-                AppLaunchAnimStyle.IOS_ZOOM -> listOf(0.85f + 0.15f * t, 0.85f + 0.15f * t, 0f, (18f * (1f - t)))
-                AppLaunchAnimStyle.ZOOM -> listOf(0.80f + 0.20f * t, 0.80f + 0.20f * t, 0f, 20f)
-                AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP -> listOf(0.24f + 0.76f * t, 0.24f + 0.76f * t, 0f, 24f * (1f - t))
-                AppLaunchAnimStyle.CLIP_REVEAL -> listOf(0.30f + 0.70f * t, 0.30f + 0.70f * t, 0f, (42f * (1f - t)))
-                AppLaunchAnimStyle.SLIDE_UP -> listOf(1f, 1f, 120f * (1f - t), 22f)
-                AppLaunchAnimStyle.FADE, AppLaunchAnimStyle.NONE -> listOf(1f, 1f, 0f, 22f)
-            }
-            val origin = if (motion.appLaunchAnim.usesSourceBounds()) {
-                TransformOrigin(0.20f, 0.56f)
-            } else {
-                TransformOrigin.Center
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(6.dp)
-                    .graphicsLayer {
-                        transformOrigin = origin
-                        scaleX = sx
-                        scaleY = sy
-                        translationY = offY
-                        alpha = cardAlpha
-                    }
-                    .clip(RoundedCornerShape(corner.dp))
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF1A2238), Color(0xFF0F1626)))
-                    )
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(corner.dp))
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (targetApp != null) {
-                        AppIconImage(app = targetApp, size = 48.dp, shape = iconShape)
+            if (useIconZoomOpen || (useIconZoomClose && hideFirstIcon)) {
+                val relLeft = if (previewBounds.width > 0f && firstIconBounds.width > 0f) {
+                    firstIconBounds.left - previewBounds.left
+                } else with(density) { 36.dp.toPx() }
+                val relTop = if (previewBounds.height > 0f && firstIconBounds.height > 0f) {
+                    firstIconBounds.top - previewBounds.top
+                } else with(density) { 82.dp.toPx() }
+                val iconSidePx = with(density) { 46.dp.toPx() }
+                val startCornerPx = iconSidePx * iconShapeCornerFraction(settings.iconShape)
+                val fullCornerPx = with(density) { 24.dp.toPx() }
+                val bmp = targetApp?.icon
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val l = relLeft + (0f - relLeft) * t
+                            val tp = relTop + (0f - relTop) * t
+                            val r = (relLeft + iconSidePx) + (size.width - (relLeft + iconSidePx)) * t
+                            val b = (relTop + iconSidePx) + (size.height - (relTop + iconSidePx)) * t
+                            val cr = startCornerPx + (fullCornerPx - startCornerPx) * t
+                            drawRoundRect(
+                                color = cardColor,
+                                topLeft = Offset(l, tp),
+                                size = Size((r - l).coerceAtLeast(1f), (b - tp).coerceAtLeast(1f)),
+                                cornerRadius = CornerRadius(cr, cr),
+                                alpha = if (t < 0.08f) (t / 0.08f).coerceIn(0f, 1f) else 1f
+                            )
+                        }
+                ) {
+                    val iconAlpha = if (stageLabel.startsWith("Closing")) {
+                        ((1f - t) * 2.1f).coerceIn(0f, 1f)
                     } else {
-                        Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(42.dp))
+                        (1f - t * 1.55f).coerceIn(0f, 1f)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        targetApp?.displayName ?: "App Window",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .size(46.dp)
+                            .graphicsLayer {
+                                val l = relLeft + (0f - relLeft) * t
+                                val tp = relTop + (0f - relTop) * t
+                                val r = (relLeft + iconSidePx) + (previewBounds.width.coerceAtLeast(iconSidePx) - (relLeft + iconSidePx)) * t
+                                val b = (relTop + iconSidePx) + (previewBounds.height.coerceAtLeast(iconSidePx) - (relTop + iconSidePx)) * t
+                                translationX = (l + r) * 0.5f - iconSidePx * 0.5f
+                                translationY = (tp + b) * 0.5f - iconSidePx * 0.5f
+                                val sc = 1f + 0.15f * t
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = iconAlpha
+                            }
+                            .clip(iconShape)
+                    ) {
+                        if (bmp != null) {
+                            Image(bmp, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Icon(Icons.Rounded.Apps, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                }
+            } else {
+                val cardAlpha = when (motion.appLaunchAnim) {
+                    AppLaunchAnimStyle.NONE -> 1f
+                    else -> t.coerceIn(0f, 1f)
+                }
+                val (sx, sy, offY, corner) = when (motion.appLaunchAnim) {
+                    AppLaunchAnimStyle.IOS_ZOOM -> listOf(0.85f + 0.15f * t, 0.85f + 0.15f * t, 0f, (18f * (1f - t)))
+                    AppLaunchAnimStyle.ZOOM -> listOf(0.80f + 0.20f * t, 0.80f + 0.20f * t, 0f, 20f)
+                    AppLaunchAnimStyle.ICON_ZOOM,
+                    AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP -> listOf(0.24f + 0.76f * t, 0.24f + 0.76f * t, 0f, 24f * (1f - t))
+                    AppLaunchAnimStyle.CLIP_REVEAL -> listOf(0.30f + 0.70f * t, 0.30f + 0.70f * t, 0f, (42f * (1f - t)))
+                    AppLaunchAnimStyle.SLIDE_UP -> listOf(1f, 1f, 120f * (1f - t), 22f)
+                    AppLaunchAnimStyle.FADE, AppLaunchAnimStyle.NONE -> listOf(1f, 1f, 0f, 22f)
+                }
+                val origin = if (motion.appLaunchAnim.usesSourceBounds()) {
+                    TransformOrigin(0.20f, 0.56f)
+                } else {
+                    TransformOrigin.Center
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp)
+                        .graphicsLayer {
+                            transformOrigin = origin
+                            scaleX = sx
+                            scaleY = sy
+                            translationY = offY
+                            alpha = cardAlpha
+                        }
+                        .clip(RoundedCornerShape(corner.dp))
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0xFF1A2238), Color(0xFF0F1626)))
+                        )
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(corner.dp))
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (targetApp != null) {
+                            AppIconImage(app = targetApp, size = 48.dp, shape = iconShape)
+                        } else {
+                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(42.dp))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            targetApp?.displayName ?: "App Window",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

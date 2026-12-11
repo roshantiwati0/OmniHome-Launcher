@@ -51,7 +51,11 @@ import com.omnihome.launcher.data.model.HomeMode
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.data.model.NovaFolderSort
 import com.omnihome.launcher.data.model.NovaFolderWindow
+import com.omnihome.launcher.ui.home.computeGridIconSizeDp
+import com.omnihome.launcher.ui.home.computeIosLayoutMetrics
+import com.omnihome.launcher.ui.home.iosSquircleShapeFor
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
+import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import kotlinx.coroutines.delay
 
 /**
@@ -107,7 +111,6 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
     val lightCard = cardColor.luminance() > 0.55f
     val labelColor = if (lightCard) Color(0xFF111827) else Color.White
     val titleColor = if (immersive && lightCard) Color(0xFF111827) else Color.White
-    val cardShape = RoundedCornerShape(if (iosStyle) 38.dp else 28.dp)
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
@@ -122,17 +125,53 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
             }
             .imePadding()
     ) {
+        val w = maxWidth
+        val h = maxHeight
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val rootCenter = remember(w, h, density) {
+            with(density) { androidx.compose.ui.geometry.Offset(w.toPx() / 2f, h.toPx() / 2f) }
+        }
+        val horizPad = when {
+            iosStyle -> (w * 0.076f).coerceIn(22.dp, 38.dp)
+            immersive -> (w * 0.025f).coerceIn(8.dp, 16.dp)
+            else -> (w * 0.061f).coerceIn(18.dp, 32.dp)
+        }
+        val cardInnerHPad = (w * 0.031f).coerceIn(10.dp, 18.dp)
+        val cardShape = RoundedCornerShape(
+            if (iosStyle) (w * 0.096f).coerceIn(28.dp, 46.dp)
+            else (w * 0.071f).coerceIn(22.dp, 34.dp)
+        )
+        val iosMetrics = if (iosStyle) {
+            computeIosLayoutMetrics(w.value, h.value, columns = columns, dockColumns = 4, iconSizePercent = settings.iconSizePercent)
+        } else null
+        val cellAvail = ((w - horizPad * 2 - cardInnerHPad * 2) / columns - 10.dp).coerceAtLeast(24.dp)
+        val folderIconSize = if (iosMetrics != null) {
+            minOf(iosMetrics.iconSizeDp.dp, cellAvail)
+        } else {
+            minOf(
+                computeGridIconSizeDp(
+                    widthDp = w.value,
+                    columns = columns,
+                    sideMarginDp = horizPad.value + cardInnerHPad.value,
+                    iconSizePercent = settings.iconSizePercent
+                ).dp,
+                cellAvail
+            )
+        }
+        val folderIconShape = if (iosStyle) iosSquircleShapeFor(folderIconSize) else iconShapeToCompose(settings.iconShape)
+        val folderRowGap = (w * 0.046f).coerceIn(14.dp, 24.dp)
+        val pagerGridH = (h * 0.40f).coerceIn(280.dp, 420.dp)
+        val maxGridH = (h * (if (immersive) 0.65f else 0.52f)).coerceIn(300.dp, 560.dp)
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .padding(horizontal = if (iosStyle) 30.dp else if (immersive) 10.dp else 24.dp)
+                .padding(horizontal = horizPad)
                 .graphicsLayer {
                     val ob = originBounds
                     if (ob != null && !shown) {
-                        val rootCx = constraints.maxWidth / 2f
-                        val rootCy = constraints.maxHeight / 2f
-                        translationX = ob.center.x - rootCx
-                        translationY = ob.center.y - rootCy
+                        translationX = ob.center.x - rootCenter.x
+                        translationY = ob.center.y - rootCenter.y
                     }
                     scaleX = scale
                     scaleY = scale
@@ -158,7 +197,7 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .padding(horizontal = cardInnerHPad, vertical = 12.dp)
             )
             val paged = !immersive && apps.size > 9
             val pages = remember(apps, paged) { if (paged) apps.chunked(9) else listOf(apps) }
@@ -176,26 +215,27 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
                         )
                     )
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .padding(horizontal = 12.dp, vertical = 20.dp)
+                    .padding(horizontal = cardInnerHPad, vertical = (w * 0.051f).coerceIn(14.dp, 24.dp))
             ) {
                 if (paged) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         HorizontalPager(
                             state = folderPagerState,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(max = pagerGridH + 20.dp)
                         ) { p ->
                             val slice = pages[p]
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(columns),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
-                                modifier = Modifier.fillMaxWidth().height(340.dp)
+                                verticalArrangement = Arrangement.spacedBy(folderRowGap),
+                                modifier = Modifier.fillMaxWidth().height(pagerGridH)
                             ) {
                                 items(slice, key = { it.key }) { app ->
                                     AppIconButton(
                                         app = app,
                                         settings = settings,
-                                        iconSize = 58.dp,
+                                        iconSize = folderIconSize,
                                         showLabel = true,
+                                        shape = folderIconShape,
                                         onClick = { vm.launchApp(app) },
                                         onClickWithBounds = { rect -> vm.launchApp(app, rect) },
                                         onLongClick = {
@@ -221,15 +261,16 @@ fun FolderOverlay(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Str
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                        modifier = Modifier.heightIn(max = if (immersive) 560.dp else 440.dp)
+                        verticalArrangement = Arrangement.spacedBy(folderRowGap),
+                        modifier = Modifier.heightIn(max = maxGridH)
                     ) {
                         items(apps, key = { it.key }) { app ->
                             AppIconButton(
                                 app = app,
                                 settings = settings,
-                                iconSize = 58.dp,
+                                iconSize = folderIconSize,
                                 showLabel = true,
+                                shape = folderIconShape,
                                 onClick = { vm.launchApp(app) },
                                 onClickWithBounds = { rect -> vm.launchApp(app, rect) },
                                 onLongClick = {

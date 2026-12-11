@@ -296,6 +296,9 @@ class AppCatalogRepository(private val context: Context) {
             sourceBounds.width() > 4 && sourceBounds.height() > 4
         return runCatching {
             when (animStyle) {
+                AppLaunchAnimStyle.ICON_ZOOM -> {
+                    ActivityOptions.makeCustomAnimation(context, R.anim.omni_fade_enter_fast, R.anim.omni_hold).toBundle()
+                }
                 AppLaunchAnimStyle.SPRING_ZOOM,
                 AppLaunchAnimStyle.SCALE_UP -> {
                     if (validBounds) {

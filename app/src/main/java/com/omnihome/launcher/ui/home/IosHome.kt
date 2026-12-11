@@ -204,7 +204,7 @@ private fun IosHomeContent(vm: MainViewModel, baseSettings: LauncherSettings, ap
             leadingPages = leading,
             trailingPages = trailing,
             iosStyle = true,
-            topReserve = 46.dp,
+            topReserve = if (options.iosStatusBar) 32.dp else 0.dp,
             onEmptyLongPress = { vm.setHomeMenuOpen(true) },
             onSwipeUp = { hit ->
                 // a swipe up on a stack turns it to its next widget
@@ -251,17 +251,28 @@ private fun IosHomeContent(vm: MainViewModel, baseSettings: LauncherSettings, ap
                     pagerState.isScrollInProgress || !options.showSearchPill -> {
                         if (!options.hidePageDots) PageDots(current, count)
                     }
-                    else -> Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0x40FFFFFF))
-                            .clickable { vm.setSearchOpen(true) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    else -> BoxWithConstraints(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Search, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Search", color = Color.White, fontSize = 13.sp)
+                        val w = maxWidth
+                        val pillH = (w * 0.076f).coerceIn(26.dp, 38.dp)
+                        val pillMinW = (w * 0.22f).coerceIn(76.dp, 120.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .height(pillH)
+                                .widthIn(min = pillMinW)
+                                .clip(CircleShape)
+                                .background(Color(0x40FFFFFF))
+                                .clickable { vm.setSearchOpen(true) }
+                                .padding(horizontal = (w * 0.028f).coerceIn(10.dp, 16.dp))
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = Color.White, modifier = Modifier.size((pillH * 0.42f).coerceIn(11.dp, 16.dp)))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Search", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             },

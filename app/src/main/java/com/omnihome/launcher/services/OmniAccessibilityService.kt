@@ -1,25 +1,66 @@
 package com.omnihome.launcher.services
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import com.omnihome.launcher.OmniHomeApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
- * Enables rootless system actions for Gestures & AssistiveTouch:
- * Double-tap lock screen, Screenshot, Recents, Notification Shade, Home, Back.
+ * Enables rootless system actions for Gestures & AssistiveTouch,
+ * and hosts the always-available [WorkbenchOverlay] edge strip.
  */
 class OmniAccessibilityService : AccessibilityService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var configJob: Job? = null
+    private var workbenchOverlay: WorkbenchOverlay? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        val overlay = WorkbenchOverlay(this, serviceScope)
+        workbenchOverlay = overlay
+        val app = applicationContext as? OmniHomeApp ?: return
+        configJob?.cancel()
+        configJob = serviceScope.launch {
+            app.preferencesRepository.settingsFlow
+                .map { it.workbenchStrip }
+                .distinctUntilChanged()
+                .collect { cfg ->
+                    overlay.updateConfig(cfg)
+                }
+        }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            workbenchOverlay?.onForegroundPackageChanged(pkg)
+        }
+    }
 
     override fun onInterrupt() {}
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        workbenchOverlay?.destroy()
+        workbenchOverlay = null
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        configJob?.cancel()
+        workbenchOverlay?.destroy()
+        workbenchOverlay = null
+        serviceScope.cancel()
         super.onDestroy()
         if (instance === this) instance = null
     }
@@ -28,6 +69,13 @@ class OmniAccessibilityService : AccessibilityService() {
         private var instance: OmniAccessibilityService? = null
 
         fun isConnected(): Boolean = instance != null
+
+        fun expandWorkbenchStrip(): Boolean {
+            val svc = instance ?: return false
+            val overlay = svc.workbenchOverlay ?: return false
+            svc.serviceScope.launch { overlay.expandStrip() }
+            return true
+        }
 
         fun lockScreen(): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

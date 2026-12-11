@@ -90,6 +90,7 @@ import com.omnihome.launcher.ui.look.AppIconColorClassifier
 import com.omnihome.launcher.ui.look.IconColorGroup
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.ui.components.executeLauncherPageHit
 import com.omnihome.launcher.ui.components.matchLauncherPages
 import com.omnihome.launcher.ui.components.FolderIconImage
@@ -101,6 +102,7 @@ import com.omnihome.launcher.ui.components.novaDeleteDrawerFolder
 import com.omnihome.launcher.ui.components.novaPalette
 import com.omnihome.launcher.ui.components.novaSaveDrawerFolder
 import com.omnihome.launcher.ui.components.novaUpdate
+import com.omnihome.launcher.ui.home.computeGridIconSizeDp
 import com.omnihome.launcher.ui.home.novaPageEffect
 import com.omnihome.launcher.ui.settings.NovaSettingsNav
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
@@ -248,8 +250,9 @@ private fun FastScroller(letters: List<Char>, onLetter: (Char) -> Unit, modifier
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppListRow(app: AppEntry, settings: LauncherSettings, vm: MainViewModel, ink: Color = Color.White) {
+private fun AppListRow(app: AppEntry, settings: LauncherSettings, vm: MainViewModel, ink: Color = Color.White, iconSize: Dp = 44.dp) {
     val bounds = remember { BoundsHolder() }
+    val iconBounds = remember { BoundsHolder() }
     val haptics = LocalHapticFeedback.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -259,7 +262,7 @@ private fun AppListRow(app: AppEntry, settings: LauncherSettings, vm: MainViewMo
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { vm.launchApp(app, bounds.rect) },
+                onClick = { vm.launchApp(app, if (iconBounds.rect.width > 4f) iconBounds.rect else bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))
@@ -267,7 +270,12 @@ private fun AppListRow(app: AppEntry, settings: LauncherSettings, vm: MainViewMo
             )
             .padding(horizontal = 20.dp, vertical = 9.dp)
     ) {
-        AppIconImage(app, 44.dp, iconShapeToCompose(settings.iconShape))
+        AppIconImage(
+            app, iconSize, iconShapeToCompose(settings.iconShape),
+            modifier = Modifier
+                .trackIconBounds(app.key)
+                .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() }
+        )
         Spacer(Modifier.width(16.dp))
         Text(app.displayName, color = ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -350,6 +358,7 @@ private fun DrawerFolderRow(
     appMap: Map<String, AppEntry>,
     settings: LauncherSettings,
     ink: Color,
+    iconSize: Dp = 44.dp,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -370,7 +379,7 @@ private fun DrawerFolderRow(
             )
             .padding(horizontal = 20.dp, vertical = 9.dp)
     ) {
-        FolderIconImage(apps = apps, style = settings.folderStyle, size = 44.dp, shape = iconShapeToCompose(settings.iconShape))
+        FolderIconImage(apps = apps, style = settings.folderStyle, size = iconSize, shape = iconShapeToCompose(settings.iconShape))
         Spacer(Modifier.width(16.dp))
         Text(folder.name, color = ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text("${apps.size}", color = ink.copy(alpha = 0.6f), fontSize = 13.sp)
@@ -465,8 +474,6 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
         }
     }
     val columns = settings.drawerColumns.coerceIn(3, 7)
-    val iconSize = (if (columns >= 6) 46.dp else 54.dp) * (settings.iconSizePercent / 100f) *
-        (nova.drawerIconPercent.coerceIn(70, 130) / 100f)
     val showLabels = nova.drawerShowLabels
     val folderList = if (query.isBlank() && isAllTab) nova.drawerFolders else emptyList()
     val frequent = remember(visible, columns, nova.drawerFrequentRow, query, isAllTab) {
@@ -765,28 +772,40 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
                     }
                 }
             } else {
-                Box(
+                BoxWithConstraints(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .nestedScroll(pullToClose)
-                        .pointerInput(tabs, tab.id, swipeTabs) {
-                            if (!swipeTabs) return@pointerInput
-                            var total = 0f
-                            val threshold = 56.dp.toPx()
-                            detectHorizontalDragGestures(
-                                onDragStart = { total = 0f },
-                                onDragEnd = {
-                                    val i = tabs.indexOfFirst { it.id == tab.id }
-                                    if (total < -threshold && i < tabs.lastIndex) {
-                                        tabId = tabs[i + 1].id
-                                    } else if (total > threshold && i > 0) {
-                                        tabId = tabs[i - 1].id
-                                    }
-                                }
-                            ) { _, dragAmount -> total += dragAmount }
-                        }
                 ) {
+                    val drawerW = maxWidth
+                    val iconSize = (computeGridIconSizeDp(
+                        widthDp = drawerW.value,
+                        columns = columns,
+                        sideMarginDp = 14f,
+                        iconSizePercent = settings.iconSizePercent
+                    ) * (nova.drawerIconPercent.coerceIn(70, 130) / 100f)).coerceAtLeast(24f).dp
+                    val rowIconSize = (drawerW * 0.112f).coerceIn(36.dp, 54.dp) * (settings.iconSizePercent / 100f)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .nestedScroll(pullToClose)
+                            .pointerInput(tabs, tab.id, swipeTabs) {
+                                if (!swipeTabs) return@pointerInput
+                                var total = 0f
+                                val threshold = 56.dp.toPx()
+                                detectHorizontalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onDragEnd = {
+                                        val i = tabs.indexOfFirst { it.id == tab.id }
+                                        if (total < -threshold && i < tabs.lastIndex) {
+                                            tabId = tabs[i + 1].id
+                                        } else if (total > threshold && i > 0) {
+                                            tabId = tabs[i - 1].id
+                                        }
+                                    }
+                                ) { _, dragAmount -> total += dragAmount }
+                            }
+                    ) {
                     val headerCount = (if (showFrequent) 1 else 0) + folderList.size
                     when (style) {
                         DrawerStyle.VERTICAL -> LazyVerticalGrid(
@@ -825,12 +844,12 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
                             }
                             items(folderList, key = { "nova_folder_${it.id}" }) { f ->
                                 DrawerFolderRow(
-                                    f, appMap, settings, ink,
+                                    f, appMap, settings, ink, iconSize = rowIconSize,
                                     onClick = { vm.setOpenFolder(f.id) },
                                     onLongClick = { folderMenu = f.id }
                                 )
                             }
-                            items(shown, key = { it.key }) { app -> AppListRow(app, settings, vm, ink) }
+                            items(shown, key = { it.key }) { app -> AppListRow(app, settings, vm, ink, iconSize = rowIconSize) }
                         }
 
                         DrawerStyle.CATEGORIES -> {
@@ -957,6 +976,7 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
                             ink = ink
                         )
                     }
+                    }
                 }
             }
 
@@ -1077,25 +1097,34 @@ private fun ResultRow(icon: ImageVector, title: String, subtitle: String? = null
 
 @Composable
 private fun AppRowGrid(apps: List<AppEntry>, settings: LauncherSettings, vm: MainViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-        apps.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { app ->
-                    key(app.key) {
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            AppIconButton(
-                                app = app,
-                                settings = settings,
-                                iconSize = 54.dp,
-                                showLabel = true,
-                                onClick = { vm.launchApp(app) },
-                                onClickWithBounds = { rect -> vm.launchApp(app, rect) },
-                                onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
-                            )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val w = maxWidth
+        val iconSize = computeGridIconSizeDp(
+            widthDp = w.value,
+            columns = 4,
+            sideMarginDp = 10f,
+            iconSizePercent = settings.iconSizePercent
+        ).dp
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+            apps.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { app ->
+                        key(app.key) {
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                AppIconButton(
+                                    app = app,
+                                    settings = settings,
+                                    iconSize = iconSize,
+                                    showLabel = true,
+                                    onClick = { vm.launchApp(app) },
+                                    onClickWithBounds = { rect -> vm.launchApp(app, rect) },
+                                    onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
+                                )
+                            }
                         }
                     }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import com.omnihome.launcher.data.model.DayNightSwitchMode
 import com.omnihome.launcher.data.model.DayNightWallpaperConfig
+import com.omnihome.launcher.data.model.FolderStyle
 import com.omnihome.launcher.data.model.GestureAction
 import com.omnihome.launcher.data.model.GestureConfig
 import com.omnihome.launcher.data.model.HomeFolder
@@ -14,6 +15,7 @@ import com.omnihome.launcher.data.model.LauncherRoutine
 import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.data.model.LookConfig
 import com.omnihome.launcher.data.model.MediaPlaybackState
+import com.omnihome.launcher.data.model.NovaPageIndicator
 import com.omnihome.launcher.data.model.ReadyWidgetKind
 import com.omnihome.launcher.data.model.RoutineTriggerType
 import com.omnihome.launcher.data.model.SystemTelemetry
@@ -32,13 +34,20 @@ import com.omnihome.launcher.data.model.WidgyLayer
 import com.omnihome.launcher.data.model.WidgyLayerType
 import com.omnihome.launcher.data.model.WidgyTextAlign
 import com.omnihome.launcher.data.model.WidgyWidgetConfig
+import com.omnihome.launcher.data.model.WorkbenchHandleSide
+import com.omnihome.launcher.data.model.WorkbenchStripConfig
 import com.omnihome.launcher.data.repository.SmartMathEvaluator
+import com.omnihome.launcher.ui.components.AppCloseAnimStyle
+import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.ui.components.HapticsLevel
 import com.omnihome.launcher.ui.components.MotionConfig
 import com.omnihome.launcher.ui.components.OmniMotion
 import com.omnihome.launcher.ui.extras.LayoutSnapshotHelper
 import com.omnihome.launcher.ui.extras.RoutineEngine
 import com.omnihome.launcher.ui.home.BigFolderTapResult
+import com.omnihome.launcher.ui.home.computeGridIconSizeDp
+import com.omnihome.launcher.ui.home.computeIosLayoutMetrics
+import com.omnihome.launcher.ui.home.computeWaveLayoutMetrics
 import com.omnihome.launcher.ui.home.resolveBigFolderTap
 import com.omnihome.launcher.ui.home.smart.SmartConfig
 import com.omnihome.launcher.ui.look.BuiltInWallpaperSets
@@ -433,5 +442,74 @@ class LauncherCoreTest {
         assertEquals(3, decoded.smart.widgetPageCount)
         assertEquals("Work", decoded.smart.homeFolders.single().name)
         assertEquals("Games", decoded.smart.drawerFolders.single().name)
+    }
+
+    @Test
+    fun widthProportionalMetricsScaleCleanlyAcrossPhoneWidths() {
+        val widths = listOf(360f, 393f, 411f, 480f)
+        val iosAll = widths.map { computeIosLayoutMetrics(it) }
+
+        // Exact iPhone 393 pt reference proportions
+        val ref = iosAll[1]
+        assertEquals(60.13f, ref.iconSizeDp, 0.25f)
+        assertEquals(ref.iconSizeDp * 0.225f, ref.iconCornerDp, 0.05f)
+        assertEquals(27.12f, ref.pageMarginDp, 0.25f)
+        assertEquals(94.32f, ref.rowHeightDp, 0.25f)
+        assertEquals(96.28f, ref.dockHeightDp, 0.25f)
+        assertEquals(22.0f, ref.widgetCornerDp, 0.25f)
+
+        // Monotonic scaling and exact outer-edge alignment across 360..480 dp
+        iosAll.forEachIndexed { idx, m ->
+            val w = widths[idx]
+            assertTrue(m.iconSizeDp in 45f..80f)
+            assertEquals(w, m.desktopSidePadDp * 2f + m.cellWidthDp * 4f, 0.2f)
+            assertTrue(m.horizontalGapDp >= 6f)
+            if (idx > 0) {
+                assertTrue(m.iconSizeDp > iosAll[idx - 1].iconSizeDp)
+                assertTrue(m.dockHeightDp > iosAll[idx - 1].dockHeightDp)
+            }
+        }
+
+        // Nova / Smart / Drawer grid icons grow smoothly with width without fixed dp caps
+        val grid4 = widths.map { computeGridIconSizeDp(it, columns = 4, sideMarginDp = 18f) }
+        val grid5 = widths.map { computeGridIconSizeDp(it, columns = 5, sideMarginDp = 18f) }
+        val waves = widths.map { computeWaveLayoutMetrics(it) }
+        for (i in 1 until widths.size) {
+            assertTrue(grid4[i] > grid4[i - 1])
+            assertTrue(grid5[i] > grid5[i - 1])
+            assertTrue(grid4[i] > grid5[i])
+            assertTrue(waves[i].favIconDp > waves[i - 1].favIconDp)
+            assertTrue(waves[i].listIconDp > waves[i - 1].listIconDp)
+        }
+    }
+
+    @Test
+    fun round3DefaultsAndWorkbenchStripRoundTrip() {
+        val fresh = LauncherSettings()
+        assertEquals(AppLaunchAnimStyle.ICON_ZOOM, fresh.motion.appLaunchAnim)
+        assertEquals(AppCloseAnimStyle.ICON_ZOOM, fresh.motion.appCloseAnim)
+        assertEquals(4, fresh.nova.columns)
+        assertEquals(4, fresh.nova.dockColumns)
+        assertEquals(NovaPageIndicator.PILL, fresh.novaConfig.pageIndicator)
+        assertEquals(GestureAction.OPEN_SEARCH, fresh.gestures.swipeDown)
+        assertEquals(FolderStyle.IOS_BLUR, fresh.folderStyle)
+        assertTrue(fresh.workbenchStrip.showHandleInAllApps)
+
+        val customized = fresh.copy(
+            workbenchStrip = WorkbenchStripConfig(
+                showHandleInAllApps = false,
+                side = WorkbenchHandleSide.RIGHT,
+                handleHeightDp = 80,
+                handlePositionFraction = 0.62f,
+                activeKeys = listOf("com.a/A", "com.b/B")
+            )
+        )
+        val encoded = json.encodeToString(customized)
+        val decoded = json.decodeFromString<LauncherSettings>(encoded)
+        assertFalse(decoded.workbenchStrip.showHandleInAllApps)
+        assertEquals(WorkbenchHandleSide.RIGHT, decoded.workbenchStrip.side)
+        assertEquals(80, decoded.workbenchStrip.handleHeightDp)
+        assertEquals(0.62f, decoded.workbenchStrip.handlePositionFraction, 0.001f)
+        assertEquals(listOf("com.a/A", "com.b/B"), decoded.workbenchStrip.activeKeys)
     }
 }

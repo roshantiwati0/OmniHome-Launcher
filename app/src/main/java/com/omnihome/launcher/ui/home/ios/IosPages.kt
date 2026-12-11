@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,8 +61,12 @@ import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.NotificationBadge
 import com.omnihome.launcher.ui.components.executeLauncherPageHit
 import com.omnihome.launcher.ui.components.matchLauncherPages
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.ui.home.AddWidgetButton
 import com.omnihome.launcher.ui.home.WidgetColumn
+import com.omnihome.launcher.ui.home.computeIosLayoutMetrics
+import com.omnihome.launcher.ui.home.iosSquircleShapeFor
+import com.omnihome.launcher.ui.widgets.LocalWidgetDefaultCornerDp
 import kotlinx.coroutines.launch
 
 internal val IosIconShape = RoundedCornerShape(27)
@@ -75,79 +80,99 @@ fun IosTodayView(vm: MainViewModel, settings: LauncherSettings, apps: List<AppEn
     val suggestions = remember(apps) {
         apps.filter { !it.isHidden && it.usageScore > 0 }.sortedByDescending { it.usageScore }.take(8)
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp)
-    ) {
-        Spacer(Modifier.height(46.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x40FFFFFF))
-                .clickable { vm.setSearchOpen(true) }
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-        ) {
-            Icon(Icons.Rounded.Search, null, tint = Color(0xE6FFFFFF), modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Search", color = Color(0xE6FFFFFF), fontSize = 16.sp)
-        }
-        Spacer(Modifier.height(18.dp))
-        Text(
-            "${telemetry.dayOfWeek}, ${telemetry.dayOfMonth} ${telemetry.monthName}".uppercase(),
-            color = Color(0xCCFFFFFF),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = TextStyle(shadow = LabelShadow)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = maxWidth
+        val h = maxHeight
+        val metrics = computeIosLayoutMetrics(
+            widthDp = w.value,
+            heightDp = h.value,
+            columns = 4,
+            dockColumns = 4,
+            iconSizePercent = settings.iconSizePercent
         )
-        Spacer(Modifier.height(12.dp))
+        val sidePad = (w * 0.046f).coerceIn(14.dp, 26.dp)
+        val sugInnerPad = (w * 0.02f).coerceIn(6.dp, 14.dp)
+        val sugMaxIcon = ((w - sidePad * 2 - sugInnerPad * 2) / 4f - 8.dp).coerceAtLeast(24.dp)
+        val sugIcon = minOf((metrics.iconSizeDp * 0.87f).dp, sugMaxIcon)
+        val sugShape = iosSquircleShapeFor(sugIcon)
+        val cardCorner = metrics.widgetCornerDp.dp
 
-        if (settings.iosOptions.todayShowSuggestions && suggestions.isNotEmpty()) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = sidePad)
+        ) {
+            Spacer(Modifier.height((w * 0.09f).coerceIn(24.dp, 46.dp)))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape((w * 0.031f).coerceIn(10.dp, 16.dp)))
                     .background(Color(0x40FFFFFF))
-                    .padding(vertical = 14.dp, horizontal = 8.dp)
+                    .clickable { vm.setSearchOpen(true) }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
-                Text(
-                    "SUGGESTED APPS",
-                    color = Color(0xD9FFFFFF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-                suggestions.chunked(4).forEach { rowApps ->
-                    Row(Modifier.fillMaxWidth()) {
-                        rowApps.forEach { app ->
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
-                                AppIconButton(
-                                    app = app,
-                                    settings = settings,
-                                    iconSize = 52.dp,
-                                    showLabel = true,
-                                    shape = IosIconShape,
-                                    onClick = { vm.launchApp(app) },
-                                    onClickWithBounds = { rect -> vm.launchApp(app, rect) },
-                                    onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
-                                )
+                Icon(Icons.Rounded.Search, null, tint = Color(0xE6FFFFFF), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Search", color = Color(0xE6FFFFFF), fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "${telemetry.dayOfWeek}, ${telemetry.dayOfMonth} ${telemetry.monthName}".uppercase(),
+                color = Color(0xCCFFFFFF),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(shadow = LabelShadow)
+            )
+            Spacer(Modifier.height(12.dp))
+
+            if (settings.iosOptions.todayShowSuggestions && suggestions.isNotEmpty()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(cardCorner))
+                        .background(Color(0x40FFFFFF))
+                        .padding(vertical = 14.dp, horizontal = sugInnerPad)
+                ) {
+                    Text(
+                        "SUGGESTED APPS",
+                        color = Color(0xD9FFFFFF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                    suggestions.chunked(4).forEach { rowApps ->
+                        Row(Modifier.fillMaxWidth()) {
+                            rowApps.forEach { app ->
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
+                                    AppIconButton(
+                                        app = app,
+                                        settings = settings,
+                                        iconSize = sugIcon,
+                                        showLabel = true,
+                                        shape = sugShape,
+                                        onClick = { vm.launchApp(app) },
+                                        onClickWithBounds = { rect -> vm.launchApp(app, rect) },
+                                        onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
+                                    )
+                                }
                             }
+                            repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
-        }
 
-        WidgetColumn(settings.iosTodayWidgetIds, settings, vm, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(18.dp))
-        AddWidgetButton("Edit", Modifier.align(Alignment.CenterHorizontally)) { vm.openWidgetPicker(true) }
-        Spacer(Modifier.height(28.dp))
-        Spacer(Modifier.navigationBarsPadding())
+            CompositionLocalProvider(LocalWidgetDefaultCornerDp provides cardCorner) {
+                WidgetColumn(settings.iosTodayWidgetIds, settings, vm, Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(18.dp))
+            AddWidgetButton("Edit", Modifier.align(Alignment.CenterHorizontally)) { vm.openWidgetPicker(true) }
+            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.navigationBarsPadding())
+        }
     }
 }
 
@@ -195,17 +220,34 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
         if (openGroup != null) openGroup = null else stopSearch()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = maxWidth
+        val h = maxHeight
+        val metrics = computeIosLayoutMetrics(
+            widthDp = w.value,
+            heightDp = h.value,
+            columns = 4,
+            dockColumns = 4,
+            iconSizePercent = settings.iconSizePercent
+        )
+        val sidePad = (w * 0.056f).coerceIn(16.dp, 30.dp)
+        val podGap = (w * 0.056f).coerceIn(14.dp, 28.dp)
+        val rowGap = (w * 0.051f).coerceIn(14.dp, 26.dp)
+        val listIconSize = (w * 0.112f).coerceIn(36.dp, 54.dp)
+        val listIconShape = iosSquircleShapeFor(listIconSize)
+        val groupIconSize = metrics.iconSizeDp.dp
+        val groupIconShape = iosSquircleShapeFor(groupIconSize)
+
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(top = 36.dp)
+                .padding(top = (w * 0.08f).coerceIn(22.dp, 40.dp))
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+                    .padding(start = (w * 0.046f).coerceIn(14.dp, 24.dp), end = 10.dp, top = 10.dp, bottom = 10.dp)
                     .fillMaxWidth()
             ) {
                 Row(
@@ -336,7 +378,7 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                         items(rows.size, key = { i -> (rows[i] as? AppEntry)?.key ?: "letter_${rows[i]}" }) { i ->
                             val row = rows[i]
                             if (row is AppEntry) {
-                                LibraryListRow(row, vm)
+                                LibraryListRow(row, vm, iconSize = listIconSize, iconShape = listIconShape)
                             } else {
                                 Text(
                                     row.toString(),
@@ -393,13 +435,13 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 120.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    contentPadding = PaddingValues(start = sidePad, end = sidePad, top = 8.dp, bottom = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(podGap),
+                    verticalArrangement = Arrangement.spacedBy(rowGap),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(groups, key = { it.id }) { group ->
-                        LibraryPod(group, settings, vm) { openGroup = group.id }
+                        LibraryPod(group, settings, vm, screenW = w) { openGroup = group.id }
                     }
                 }
             }
@@ -418,18 +460,18 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                     .background(if (pal.dark) Color(0xD9101218) else Color(0xE6F2F2F7))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { openGroup = null }
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = metrics.desktopSidePadDp.dp)
             ) {
                 Text(
                     group?.title ?: "",
                     color = pal.text,
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 56.dp, bottom = 18.dp)
+                    modifier = Modifier.padding(top = (w * 0.12f).coerceIn(36.dp, 64.dp), bottom = 18.dp, start = (metrics.horizontalGapDp * 0.5f).dp)
                 )
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(rowGap),
                     contentPadding = PaddingValues(bottom = 80.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -437,10 +479,10 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
                         AppIconButton(
                             app = app,
                             settings = settings,
-                            iconSize = 60.dp,
+                            iconSize = groupIconSize,
                             showLabel = true,
                             labelColor = pal.text,
-                            shape = IosIconShape,
+                            shape = groupIconShape,
                             onClick = { vm.launchApp(app) },
                             onClickWithBounds = { rect -> vm.launchApp(app, rect) },
                             onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
@@ -454,8 +496,14 @@ fun IosAppLibrary(vm: MainViewModel, settings: LauncherSettings, apps: List<AppE
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryListRow(app: AppEntry, vm: MainViewModel) {
+private fun LibraryListRow(
+    app: AppEntry,
+    vm: MainViewModel,
+    iconSize: Dp = 44.dp,
+    iconShape: Shape = iosSquircleShapeFor(iconSize)
+) {
     val bounds = remember { BoundsHolder() }
+    val iconBounds = remember { BoundsHolder() }
     val haptics = LocalHapticFeedback.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -465,7 +513,7 @@ private fun LibraryListRow(app: AppEntry, vm: MainViewModel) {
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { vm.launchApp(app, bounds.rect) },
+                onClick = { vm.launchApp(app, if (iconBounds.rect.width > 4f) iconBounds.rect else bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))
@@ -473,7 +521,12 @@ private fun LibraryListRow(app: AppEntry, vm: MainViewModel) {
             )
             .padding(vertical = 8.dp)
     ) {
-        AppIconImage(app, 44.dp, IosIconShape)
+        AppIconImage(
+            app, iconSize, iconShape,
+            modifier = Modifier
+                .trackIconBounds(app.key)
+                .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() }
+        )
         Spacer(Modifier.width(14.dp))
         Text(
             app.displayName, color = Color.White, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -483,32 +536,43 @@ private fun LibraryListRow(app: AppEntry, vm: MainViewModel) {
 }
 
 @Composable
-private fun LibraryPod(group: LibraryGroup, settings: LauncherSettings, vm: MainViewModel, onOpen: () -> Unit) {
+private fun LibraryPod(
+    group: LibraryGroup,
+    settings: LauncherSettings,
+    vm: MainViewModel,
+    screenW: Dp = 393.dp,
+    onOpen: () -> Unit
+) {
+    val podPad = (screenW * 0.036f).coerceIn(10.dp, 18.dp)
+    val podCorner = (screenW * 0.071f).coerceIn(20.dp, 36.dp)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(podCorner))
                 .background(Color(0x47FFFFFF))
-                .padding(14.dp)
+                .padding(podPad)
         ) {
-            val gap = 12.dp
-            val big = (maxWidth - gap) / 2
+            val podW = maxWidth
+            val gap = (podW * 0.092f).coerceIn(6.dp, 16.dp)
+            val big = (podW - gap) / 2
+            val bigShape = iosSquircleShapeFor(big)
             val podApps = group.apps
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    PodBigIcon(podApps.getOrNull(0), big, settings, vm)
-                    PodBigIcon(podApps.getOrNull(1), big, settings, vm)
+                    PodBigIcon(podApps.getOrNull(0), big, settings, vm, bigShape)
+                    PodBigIcon(podApps.getOrNull(1), big, settings, vm, bigShape)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    PodBigIcon(podApps.getOrNull(2), big, settings, vm)
+                    PodBigIcon(podApps.getOrNull(2), big, settings, vm, bigShape)
                     if (podApps.size <= 4) {
-                        PodBigIcon(podApps.getOrNull(3), big, settings, vm)
+                        PodBigIcon(podApps.getOrNull(3), big, settings, vm, bigShape)
                     } else {
                         // four small icons that open the whole category
-                        val miniGap = 5.dp
+                        val miniGap = (big * 0.09f).coerceIn(3.dp, 8.dp)
                         val mini = (big - miniGap) / 2
+                        val miniShape = iosSquircleShapeFor(mini)
                         Column(
                             verticalArrangement = Arrangement.spacedBy(miniGap),
                             modifier = Modifier
@@ -517,7 +581,7 @@ private fun LibraryPod(group: LibraryGroup, settings: LauncherSettings, vm: Main
                         ) {
                             podApps.drop(3).take(4).chunked(2).forEach { row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(miniGap)) {
-                                    row.forEach { a -> AppIconImage(a, mini, IosIconShape) }
+                                    row.forEach { a -> AppIconImage(a, mini, miniShape) }
                                 }
                             }
                         }
@@ -540,7 +604,13 @@ private fun LibraryPod(group: LibraryGroup, settings: LauncherSettings, vm: Main
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PodBigIcon(app: AppEntry?, size: Dp, settings: LauncherSettings, vm: MainViewModel) {
+private fun PodBigIcon(
+    app: AppEntry?,
+    size: Dp,
+    settings: LauncherSettings,
+    vm: MainViewModel,
+    shape: Shape = iosSquircleShapeFor(size)
+) {
     if (app == null) {
         Spacer(Modifier.size(size))
         return
@@ -550,6 +620,7 @@ private fun PodBigIcon(app: AppEntry?, size: Dp, settings: LauncherSettings, vm:
     Box(
         Modifier
             .size(size)
+            .trackIconBounds(app.key)
             .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -561,7 +632,7 @@ private fun PodBigIcon(app: AppEntry?, size: Dp, settings: LauncherSettings, vm:
                 }
             )
     ) {
-        AppIconImage(app, size, IosIconShape)
+        AppIconImage(app, size, shape)
         NotificationBadge(
             count = app.badgeCount,
             style = settings.badgeStyle,

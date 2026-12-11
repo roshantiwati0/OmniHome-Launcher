@@ -95,6 +95,7 @@ import kotlin.math.sin
 val LocalWidgetAccent = compositionLocalOf { Color(0xFF22D3EE) }
 val LocalWidgetFont = compositionLocalOf { WidgetFont.DEFAULT }
 val LocalWidgetTextAlign = compositionLocalOf { WidgyTextAlign.CENTER }
+val LocalWidgetDefaultCornerDp = compositionLocalOf<Dp?> { null }
 
 internal fun widgetHorizontalAlignment(align: WidgyTextAlign): Alignment.Horizontal = when (align) {
     WidgyTextAlign.LEFT -> Alignment.Start
@@ -176,11 +177,19 @@ fun widgetBackground(style: WidgetStyle, shape: androidx.compose.ui.graphics.Sha
 fun WidgetFrame(
     style: WidgetStyle,
     modifier: Modifier = Modifier,
-    corner: Dp = style.cornerRadiusDp.coerceIn(0f, 60f).dp,
+    corner: Dp = Dp.Unspecified,
     contentPadding: Dp = 14.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(corner)
+    val defaultCorner = LocalWidgetDefaultCornerDp.current
+    val resolvedCorner = if (corner != Dp.Unspecified) {
+        corner
+    } else if (style.cornerRadiusDp == 22f && defaultCorner != null) {
+        defaultCorner
+    } else {
+        style.cornerRadiusDp.coerceIn(0f, 60f).dp
+    }
+    val shape = RoundedCornerShape(resolvedCorner)
     val density = LocalDensity.current
     val textShadow = if (style.textShadow) {
         Shadow(
@@ -339,10 +348,16 @@ fun ReadyWidget(widget: WidgetInstance, vm: MainViewModel, modifier: Modifier = 
         }
         if (hasTapOverride) {
             // a tap action takes the whole widget, so taps no longer reach the buttons inside it
+            val defaultCorner = LocalWidgetDefaultCornerDp.current
+            val tapCorner = if (w.style.cornerRadiusDp == 22f && defaultCorner != null) {
+                defaultCorner
+            } else {
+                w.style.cornerRadiusDp.coerceIn(0f, 60f).dp
+            }
             Box(
                 Modifier
                     .matchParentSize()
-                    .clip(RoundedCornerShape(w.style.cornerRadiusDp.coerceIn(0f, 60f).dp))
+                    .clip(RoundedCornerShape(tapCorner))
                     .clickable {
                         when {
                             hasUrl -> {

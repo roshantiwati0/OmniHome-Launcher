@@ -30,6 +30,7 @@ import com.omnihome.launcher.ui.components.LocalOmniMotion
 import com.omnihome.launcher.ui.components.OmniHapticKind
 import com.omnihome.launcher.ui.components.OmniMotion
 import com.omnihome.launcher.ui.components.rememberOmniHaptic
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.data.model.ReadyWidgetKind
 import com.omnihome.launcher.ui.look.LauncherWallpaperLayer
 import com.omnihome.launcher.ui.look.omniLiquidGlass
@@ -37,6 +38,7 @@ import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.home.ios.stackMembers
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,6 +101,7 @@ import com.omnihome.launcher.ui.components.novaUpdate
 import com.omnihome.launcher.ui.components.spanOf
 import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import com.omnihome.launcher.ui.theme.omniGlassCard
+import com.omnihome.launcher.ui.widgets.LocalWidgetDefaultCornerDp
 import com.omnihome.launcher.ui.widgets.WidgetView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -486,7 +489,10 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                                     val rootRect = g.rectOf(hit).translate(env.rootOrigin())
                                     if (!env.onItemTap(hit, rootRect)) {
                                         when (hit.type) {
-                                            GridItemType.APP -> env.vm.launchKey(hit.ref, rootRect)
+                                            GridItemType.APP -> {
+                                                val exact = env.vm.boundsTracker.visibleBoundsFor(hit.ref) ?: rootRect
+                                                env.vm.launchKey(hit.ref, exact)
+                                            }
                                             GridItemType.FOLDER -> {
                                                 val curS = env.settings()
                                                 val folder = curS.folders.firstOrNull { it.id == hit.ref }
@@ -495,7 +501,10 @@ private suspend fun PointerInputScope.desktopGestures(env: DesktopEnv) {
                                                     val rx = ((start.x - itemRect.left) / itemRect.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                                     val ry = ((start.y - itemRect.top) / itemRect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
                                                     when (val res = resolveBigFolderTap(folder, rx, ry)) {
-                                                        is BigFolderTapResult.LaunchApp -> env.vm.launchKey(res.appKey, rootRect)
+                                                        is BigFolderTapResult.LaunchApp -> {
+                                                            val exact = env.vm.boundsTracker.visibleBoundsFor(res.appKey) ?: rootRect
+                                                            env.vm.launchKey(res.appKey, exact)
+                                                        }
                                                         BigFolderTapResult.OpenFolder -> env.vm.setOpenFolder(hit.ref, rootRect)
                                                     }
                                                 } else {
@@ -699,55 +708,103 @@ fun DesktopHost(
     val tokens = LocalOmniTokens.current
     val liquid = LocalOmniLiquidGlass.current
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { rootOrigin = it.boundsInRoot().topLeft }) {
+        val w = maxWidth
+        val h = maxHeight
+        val isLandscape = w > h
         val effectiveDockStyle = if (iosStyle) NovaDockStyle.FLOATING_PILL else (nova?.dockStyle ?: NovaDockStyle.FLOATING_PILL)
         val isFullBar = !iosStyle && effectiveDockStyle == NovaDockStyle.FULL_BAR
         val isPill = iosStyle || effectiveDockStyle == NovaDockStyle.FLOATING_PILL
-        val hPad = if (nova != null) nova.pagePadding.dp.dp else if (iosStyle) 14.dp else 8.dp
-        val dockSide = if (isFullBar) 0.dp else if (iosStyle) 14.dp else 12.dp
-        val dockInnerPad = if (isFullBar) 12.dp else 10.dp
+        val iosMetrics = if (iosStyle) {
+            computeIosLayoutMetrics(
+                widthDp = w.value,
+                heightDp = h.value,
+                columns = layout.columns,
+                dockColumns = layout.dockColumns,
+                iconSizePercent = settings.iconSizePercent,
+                iosIconScale = 1f
+            )
+        } else null
+        val hPad = when {
+            iosMetrics != null -> iosMetrics.desktopSidePadDp.dp
+            nova != null -> nova.pagePadding.dp.dp
+            else -> 8.dp
+        }
+        val dockSide = when {
+            isFullBar -> 0.dp
+            iosMetrics != null -> iosMetrics.dockSideMarginDp.dp
+            else -> (w * 0.03f).coerceIn(10.dp, 18.dp)
+        }
+        val dockInnerPad = when {
+            isFullBar -> (w * 0.03f).coerceIn(10.dp, 18.dp)
+            iosMetrics != null -> iosMetrics.dockInnerPadDp.dp
+            else -> (w * 0.025f).coerceIn(8.dp, 16.dp)
+        }
         val showDock = nova?.dockEnabled ?: true
         val dockPages = (nova?.dockPages ?: 1).coerceIn(1, 3)
         val labelLines = (nova?.labelLines ?: 1).coerceIn(1, 2)
         val dockScale = ((nova?.dockIconPercent ?: 100) / 100f).coerceIn(0.7f, 1.3f)
-        val pageW = maxWidth - hPad * 2
+        val pageW = (w - hPad * 2).coerceAtLeast(120.dp)
         val cellW = pageW / layout.columns
         val labelRoom = if (settings.showAppLabels) ((settings.labelSizeSp + 3) * labelLines + 9).dp else 0.dp
-        val isLandscape = maxWidth > maxHeight
-        val baseIcon = minOf(cellW * if (isLandscape) 0.56f else 0.68f, if (isLandscape) 48.dp else 62.dp)
+        val refWidthDp = if (isLandscape) minOf(w.value, h.value * 0.72f) else w.value
+        val baseGridIcon = computeGridIconSizeDp(
+            widthDp = refWidthDp,
+            columns = layout.columns,
+            sideMarginDp = hPad.value,
+            iconSizePercent = 100
+        ).dp
+        val baseIcon = minOf(baseGridIcon, cellW * if (isLandscape) 0.62f else 0.82f)
         val dockLabels = settings.showDockLabels && !iosStyle
-        val dockIcon = if (showDock) {
-            minOf(
-                baseIcon * (settings.iconSizePercent / 100f) * dockScale,
-                if (dockLabels) 48.dp else 56.dp
-            ).coerceAtLeast(24.dp)
-        } else 0.dp
-        val dockContentH = if (showDock) {
-            dockIcon + (if (dockLabels) (settings.labelSizeSp + 12).dp else 0.dp) + (if (iosStyle) 22.dp else 20.dp)
-        } else 0.dp
-        val dockH = if (!showDock) 0.dp else if (isFullBar) dockContentH + navBottom else dockContentH
-        val indicatorH = if (iosStyle) 38.dp else 26.dp
-        val dockBottomGap = when {
-            !showDock -> 0.dp
-            isFullBar -> 0.dp
-            else -> navBottom + (nova?.dockBottomGapDp?.coerceIn(4, 28) ?: 10).dp
-        }
-        val pageTop = statusTop + topReserve
-        val dockTop = maxHeight - dockBottomGap - bottomReserve - dockH
-        val overlayExtra = if (nova?.dockOverlay == true && !iosStyle) dockH * 0.4f else 0.dp
-        val pageH = (dockTop - indicatorH - 4.dp - pageTop + overlayExtra).coerceAtLeast(120.dp)
-        val cellH = pageH / layout.rows
-        val iconSize = minOf(baseIcon, cellH - labelRoom - 8.dp).coerceAtLeast(24.dp) * (settings.iconSizePercent / 100f)
-        val dockW = maxWidth - dockSide * 2
+        val dockW = (w - dockSide * 2).coerceAtLeast(120.dp)
         val dockIconsW = (dockW - dockInnerPad * 2).coerceAtLeast(80.dp)
         val hasDrawerBtn = nova?.dockDrawerButton == true && !iosStyle
         val totalDockCols = layout.dockColumns.coerceAtLeast(1) + if (hasDrawerBtn) 1 else 0
         val slotW = dockIconsW / totalDockCols
         val dockDropW = slotW * layout.dockColumns.coerceAtLeast(1)
+        val dockIcon = when {
+            !showDock -> 0.dp
+            iosMetrics != null -> iosMetrics.dockIconSizeDp.dp
+            else -> minOf(
+                baseIcon * (settings.iconSizePercent / 100f) * dockScale,
+                (slotW - 6.dp).coerceAtLeast(24.dp),
+                (refWidthDp * if (dockLabels) 0.135f else 0.145f).dp
+            ).coerceAtLeast(24.dp)
+        }
+        val dockContentH = when {
+            !showDock -> 0.dp
+            iosMetrics != null -> iosMetrics.dockHeightDp.dp
+            else -> dockIcon + (if (dockLabels) (settings.labelSizeSp + 12).dp else 0.dp) + (refWidthDp * 0.052f).dp.coerceIn(18.dp, 28.dp)
+        }
+        val dockH = if (!showDock) 0.dp else if (isFullBar) dockContentH + navBottom else dockContentH
+        val indicatorH = if (iosMetrics != null) iosMetrics.indicatorBandHeightDp.dp else 26.dp
+        val dockBottomGap = when {
+            !showDock -> 0.dp
+            isFullBar -> 0.dp
+            iosMetrics != null -> maxOf(navBottom + 2.dp, iosMetrics.dockBottomMarginDp.dp)
+            else -> navBottom + (nova?.dockBottomGapDp?.coerceIn(4, 28) ?: 10).dp
+        }
+        val pageTop = statusTop + if (iosMetrics != null && topReserve == 0.dp) iosMetrics.topReserveDp.dp else topReserve
+        val dockTop = h - dockBottomGap - bottomReserve - dockH
+        val overlayExtra = if (nova?.dockOverlay == true && !iosStyle) dockH * 0.4f else 0.dp
+        val availablePageH = (dockTop - indicatorH - 4.dp - pageTop + overlayExtra).coerceAtLeast(120.dp)
+        val pageH = if (iosMetrics != null && !isLandscape) {
+            minOf((iosMetrics.rowHeightDp * layout.rows).dp, availablePageH)
+        } else {
+            availablePageH
+        }
+        val cellH = pageH / layout.rows
+        val iconSize = if (iosMetrics != null) {
+            iosMetrics.iconSizeDp.dp.coerceAtMost((cellH - labelRoom * 0.7f).coerceAtLeast(24.dp)).coerceAtLeast(24.dp)
+        } else {
+            minOf(baseIcon * (settings.iconSizePercent / 100f), (cellH - labelRoom - 6.dp).coerceAtLeast(24.dp)).coerceAtLeast(24.dp)
+        }
+        val widgetSidePad = if (iosMetrics != null) (iosMetrics.horizontalGapDp * 0.5f).coerceAtLeast(2f).dp else (w * 0.015f).coerceIn(4.dp, 10.dp)
+        val defaultWidgetCorner = if (iosMetrics != null) iosMetrics.widgetCornerDp.dp else (refWidthDp * 0.058f).dp.coerceIn(20.dp, 28.dp)
 
         val geo = with(density) {
             DesktopGeometry(
-                width = maxWidth.toPx(),
-                height = maxHeight.toPx(),
+                width = w.toPx(),
+                height = h.toPx(),
                 pageLeft = hPad.toPx(),
                 pageTop = pageTop.toPx(),
                 pageW = pageW.toPx(),
@@ -842,7 +899,9 @@ fun DesktopHost(
             }
         }
 
+        val motion = LocalOmniMotion.current
         // ----------------------------------------------- pages + dock (touch layer)
+        CompositionLocalProvider(LocalWidgetDefaultCornerDp provides defaultWidgetCorner) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -858,6 +917,13 @@ fun DesktopHost(
                 state = pagerState,
                 userScrollEnabled = ui.dragItem == null,
                 beyondViewportPageCount = 1,
+                flingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    snapAnimationSpec = motion.spatialSpring<Float>(
+                        stiffness = OmniMotion.PAGE_STIFFNESS,
+                        damping = OmniMotion.PAGE_DAMPING
+                    )
+                ),
                 modifier = Modifier.fillMaxSize()
             ) { pagerPage ->
                 val desk = pagerPage - leadingPages
@@ -904,7 +970,9 @@ fun DesktopHost(
                                             vm = vm,
                                             ui = ui,
                                             nova = nova,
-                                            labelLines = labelLines
+                                            labelLines = labelLines,
+                                            iosStyle = iosStyle,
+                                            widgetSidePad = widgetSidePad
                                         )
                                     }
                                 }
@@ -921,8 +989,9 @@ fun DesktopHost(
                 val drawBackdrop = isPill || isFullBar || settings.dockShowGlassBackground || nova?.dockOverlay == true
                 val dockShape = when {
                     isFullBar -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                    iosMetrics != null -> RoundedCornerShape(iosMetrics.dockCornerDp.dp)
                     iosStyle -> RoundedCornerShape(30.dp)
-                    else -> RoundedCornerShape((nova?.dockBgRadius?.coerceIn(8, 38) ?: 28).dp)
+                    else -> RoundedCornerShape((nova?.dockBgRadius?.coerceIn(8, 38) ?: 30).dp)
                 }
                 Box(
                     Modifier
@@ -945,22 +1014,22 @@ fun DesktopHost(
                                     )
                             )
                         } else {
-                            val frostedBg = if (isLightTheme) {
-                                Color(0x9EF4F6FA)
-                            } else {
-                                Color(0x5C121624)
+                            val frostedBg = when {
+                                isLightTheme -> Color(0x9EF4F6FA)
+                                !iosStyle -> Color(0x3DFFFFFF)
+                                else -> Color(0x5C121624)
                             }
                             val rimBrush = Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (isLightTheme) 0.72f else 0.36f),
-                                    Color.White.copy(alpha = 0.10f)
+                                    Color.White.copy(alpha = if (isLightTheme) 0.72f else if (!iosStyle) 0.44f else 0.36f),
+                                    Color.White.copy(alpha = 0.14f)
                                 )
                             )
                             val sheenBrush = Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (liquid) 0.18f else 0.08f),
+                                    Color.White.copy(alpha = if (liquid) 0.22f else 0.10f),
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = if (isLightTheme) 0.04f else 0.14f)
+                                    Color.Black.copy(alpha = if (isLightTheme) 0.04f else 0.08f)
                                 )
                             )
                             Box(
@@ -998,7 +1067,9 @@ fun DesktopHost(
                                     vm = vm,
                                     ui = ui,
                                     nova = nova,
-                                    colShift = dockShift
+                                    colShift = dockShift,
+                                    iosStyle = iosStyle,
+                                    widgetSidePad = widgetSidePad
                                 )
                             }
                         }
@@ -1100,8 +1171,8 @@ fun DesktopHost(
 
         // ----------------------------------------------- the thing being dragged
         if (dragging != null) {
-            val w = with(density) { ui.dragSize.width.toDp() }
-            val h = with(density) { ui.dragSize.height.toDp() }
+            val dragW = with(density) { ui.dragSize.width.toDp() }
+            val dragH = with(density) { ui.dragSize.height.toDp() }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1111,7 +1182,7 @@ fun DesktopHost(
                             (ui.dragPos.y - ui.dragGrab.y).roundToInt()
                         )
                     }
-                    .size(w, h)
+                    .size(dragW, dragH)
                     .graphicsLayer {
                         scaleX = 1.12f
                         scaleY = 1.12f
@@ -1125,9 +1196,12 @@ fun DesktopHost(
                     settings = settings,
                     appMap = appMap,
                     vm = vm,
-                    nova = nova
+                    nova = nova,
+                    iosStyle = iosStyle,
+                    widgetSidePad = widgetSidePad
                 )
             }
+        }
         }
     }
 }
@@ -1252,8 +1326,11 @@ private fun DesktopItemContent(
     appMap: Map<String, AppEntry>,
     vm: MainViewModel,
     nova: NovaConfig? = null,
-    labelLines: Int = 1
+    labelLines: Int = 1,
+    iosStyle: Boolean = false,
+    widgetSidePad: Dp = 5.dp
 ) {
+    val itemIconShape = if (iosStyle) iosSquircleShapeFor(iconSize) else iconShapeToCompose(settings.iconShape)
     when (item.type) {
         GridItemType.APP -> {
             val app = appMap[item.ref]
@@ -1267,15 +1344,19 @@ private fun DesktopItemContent(
                     settings = settings,
                     vm = vm,
                     notifications = notifs,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = widgetSidePad, vertical = 5.dp)
+                        .trackIconBounds(app?.key)
                 )
             } else if (nova == null) {
-                AppIconTile(app, settings, iconSize, showLabel)
+                AppIconTile(app, settings, iconSize, showLabel, shape = itemIconShape, trackLaunchBounds = true)
             } else {
                 NovaTile(
                     settings, nova, showLabel, app?.displayName ?: "",
-                    badge = app?.badgeCount ?: 0, locked = app?.isLocked == true, lines = labelLines
-                ) { AppIconImage(app = app, size = iconSize, shape = iconShapeToCompose(settings.iconShape)) }
+                    badge = app?.badgeCount ?: 0, locked = app?.isLocked == true, lines = labelLines,
+                    trackAppKey = app?.key
+                ) { AppIconImage(app = app, size = iconSize, shape = itemIconShape) }
             }
         }
         GridItemType.FOLDER -> {
@@ -1285,14 +1366,15 @@ private fun DesktopItemContent(
                     folder = folder,
                     appMap = appMap,
                     settings = settings,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = widgetSidePad, vertical = 5.dp)
                 )
             } else if (folder != null && nova == null) {
-                FolderIconTile(folder, appMap, settings, iconSize, showLabel)
+                FolderIconTile(folder, appMap, settings, iconSize, showLabel, shape = itemIconShape)
             } else if (folder != null && nova != null) {
                 val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
                 val customUri = settings.folderCustomIcons[folder.id]
-                val shape = iconShapeToCompose(settings.iconShape)
                 NovaTile(
                     settings, nova, showLabel, folder.name,
                     badge = apps.sumOf { it.badgeCount }, locked = false, lines = labelLines
@@ -1302,14 +1384,14 @@ private fun DesktopItemContent(
                             model = customUri,
                             contentDescription = folder.name,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.size(iconSize).clip(shape)
+                            modifier = Modifier.size(iconSize).clip(itemIconShape)
                         )
                     } else {
                         FolderIconImage(
                             apps = apps,
                             style = folder.style ?: settings.folderStyle,
                             size = iconSize,
-                            shape = shape
+                            shape = itemIconShape
                         )
                     }
                 }
@@ -1333,7 +1415,7 @@ private fun DesktopItemContent(
                     widget, vm,
                     Modifier
                         .fillMaxSize()
-                        .padding(5.dp)
+                        .padding(horizontal = widgetSidePad, vertical = 5.dp)
                 )
             }
         }
@@ -1350,10 +1432,11 @@ private fun NovaTile(
     badge: Int,
     locked: Boolean,
     lines: Int,
+    trackAppKey: String? = null,
     icon: @Composable () -> Unit
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box {
+        Box(modifier = if (trackAppKey != null) Modifier.trackIconBounds(trackAppKey) else Modifier) {
             icon()
             if (badge > 0 && settings.badgeStyle != BadgeStyle.NONE) {
                 val align = when (nova.badgeCorner) {
@@ -1447,7 +1530,9 @@ private fun DesktopItemView(
     ui: DesktopUiState,
     nova: NovaConfig? = null,
     labelLines: Int = 1,
-    colShift: Float = 0f
+    colShift: Float = 0f,
+    iosStyle: Boolean = false,
+    widgetSidePad: Dp = 5.dp
 ) {
     val motion = LocalOmniMotion.current
     val density = LocalDensity.current
@@ -1485,7 +1570,7 @@ private fun DesktopItemView(
                 rotationZ = if (item.type == GridItemType.WIDGET) rotation * 0.35f else rotation
             }
     ) {
-        DesktopItemContent(item, iconSize, showLabel, settings, appMap, vm, nova, labelLines)
+        DesktopItemContent(item, iconSize, showLabel, settings, appMap, vm, nova, labelLines, iosStyle = iosStyle, widgetSidePad = widgetSidePad)
         if (nova == null && item.type == GridItemType.WIDGET && !ui.editMode) {
             val stackList = settings.iosOptions.widgetStacks.entries.firstOrNull { it.key == item.ref || item.ref in it.value }?.let { listOf(it.key) + it.value }
             if (stackList != null && stackList.size > 1) {
@@ -1512,10 +1597,11 @@ private fun DesktopItemView(
         }
         if (ui.editMode) {
             val labelRoom = if (showLabel) (settings.labelSizeSp + 12).dp else 0.dp
+            val jiggleBadgeSize = (iconSize * 0.36f).coerceIn(18.dp, 26.dp)
             val badgeMod = if (item.type == GridItemType.WIDGET) {
                 Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = 1.dp, y = 1.dp)
+                    .offset(x = widgetSidePad + 2.dp, y = 4.dp)
             } else {
                 Modifier
                     .align(Alignment.Center)
@@ -1524,13 +1610,13 @@ private fun DesktopItemView(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = badgeMod
-                    .size(22.dp)
+                    .size(jiggleBadgeSize)
                     .clip(CircleShape)
                     .background(Color(0xFFE5E5EA))
             ) {
                 Box(
                     Modifier
-                        .size(width = 10.dp, height = 2.dp)
+                        .size(width = jiggleBadgeSize * 0.45f, height = (jiggleBadgeSize * 0.1f).coerceAtLeast(1.8.dp))
                         .background(Color.Black)
                 )
             }
@@ -1622,7 +1708,7 @@ fun DesktopItemMenu(mode: HomeMode, ui: DesktopUiState, layout: DesktopLayout, s
                 vm.launchWorkbenchSetById(item.ref)
                 close()
             }
-            MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
+            MenuRow(Icons.Rounded.Edit, "Edit set") {
                 if (set != null) vm.loadWorkbenchSet(set)
                 vm.setWorkbenchOpen(true)
                 close()
@@ -1730,8 +1816,8 @@ private fun NovaAppMenuRows(
     }
     var showCardSizes by remember(item.id) { mutableStateOf(false) }
     var showWidgetPair by remember(item.id) { mutableStateOf(false) }
-    MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
-        vm.openInWorkbench(key)
+    MenuRow(Icons.Rounded.Layers, "Add to Workbench") {
+        vm.addToWorkbenchStrip(key)
         close()
     }
     MenuRow(Icons.Rounded.Widgets, "Make big card") {

@@ -84,6 +84,7 @@ import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.LabelShadow
+import com.omnihome.launcher.ui.components.LocalOmniHiddenAppKey
 import com.omnihome.launcher.ui.components.LocalOmniPulsingAppKey
 import com.omnihome.launcher.ui.components.longPressOverChildren
 import com.omnihome.launcher.ui.theme.LocalOmniIsLight
@@ -164,13 +165,18 @@ fun WaveIcon(
     modifier: Modifier = Modifier,
     iconLook: WaveIconLook = WaveIconLook.ORIGINAL
 ) {
+    val isHiddenForAnim = LocalOmniHiddenAppKey.current == app.key
     val pulseScale by animateFloatAsState(
-        targetValue = if (LocalOmniPulsingAppKey.current == app.key) 1.18f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
+        targetValue = if (LocalOmniPulsingAppKey.current == app.key) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 560f),
         label = "wave_icon_pulse"
     )
-    val pulsedModifier = if (pulseScale != 1f) {
-        modifier.graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
+    val pulsedModifier = if (pulseScale != 1f || isHiddenForAnim) {
+        modifier.graphicsLayer {
+            scaleX = pulseScale
+            scaleY = pulseScale
+            alpha = if (isHiddenForAnim) 0f else 1f
+        }
     } else {
         modifier
     }

@@ -88,13 +88,18 @@ fun AppIconImage(
     val isLight = LocalOmniIsLight.current
     val bmp = app?.icon
     val mono = app?.monochromeIcon
+    val isHiddenForAnim = app != null && LocalOmniHiddenAppKey.current == app.key
     val pulseScale by animateFloatAsState(
-        targetValue = if (app != null && LocalOmniPulsingAppKey.current == app.key) 1.18f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
+        targetValue = if (app != null && LocalOmniPulsingAppKey.current == app.key) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 560f),
         label = "icon_return_pulse"
     )
-    val pulsedModifier = if (pulseScale != 1f) {
-        modifier.graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
+    val pulsedModifier = if (pulseScale != 1f || isHiddenForAnim) {
+        modifier.graphicsLayer {
+            scaleX = pulseScale
+            scaleY = pulseScale
+            alpha = if (isHiddenForAnim) 0f else 1f
+        }
     } else {
         modifier
     }
@@ -303,10 +308,22 @@ fun AppIconTile(
     modifier: Modifier = Modifier,
     labelColor: Color = Color.White,
     shape: Shape = iconShapeToCompose(settings.iconShape),
-    labelOverride: String? = null
+    labelOverride: String? = null,
+    trackLaunchBounds: Boolean = false,
+    onIconBounds: ((Rect) -> Unit)? = null
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
-        Box {
+        Box(
+            modifier = Modifier
+                .then(if (trackLaunchBounds) Modifier.trackIconBounds(app?.key) else Modifier)
+                .then(
+                    if (onIconBounds != null) {
+                        Modifier.onGloballyPositioned { if (it.isAttached) onIconBounds(it.boundsInRoot()) }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
             AppIconImage(app = app, size = iconSize, shape = shape)
             if (app != null) {
                 NotificationBadge(
@@ -382,6 +399,7 @@ fun AppIconButton(
         label = "press"
     )
     val bounds = remember { BoundsHolder() }
+    val iconBounds = remember { BoundsHolder() }
     AppIconTile(
         app = app,
         settings = settings,
@@ -389,6 +407,8 @@ fun AppIconButton(
         showLabel = showLabel,
         labelColor = labelColor,
         shape = shape,
+        trackLaunchBounds = true,
+        onIconBounds = { iconBounds.rect = it },
         modifier = modifier
             .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
             .graphicsLayer {
@@ -400,7 +420,8 @@ fun AppIconButton(
                 indication = null,
                 onClick = {
                     haptic(OmniHapticKind.TAP)
-                    if (onClickWithBounds != null) onClickWithBounds(bounds.rect) else onClick()
+                    val target = if (iconBounds.rect.width > 4f) iconBounds.rect else bounds.rect
+                    if (onClickWithBounds != null) onClickWithBounds(target) else onClick()
                 },
                 onLongClick = {
                     haptic(OmniHapticKind.LONG_PRESS)
@@ -419,25 +440,27 @@ fun FolderIconImage(
     shape: Shape,
     modifier: Modifier = Modifier
 ) {
-    val miniShape = RoundedCornerShape(26)
     when (style) {
         FolderStyle.GRID, FolderStyle.IOS_BLUR -> {
             val perRow = if (style == FolderStyle.IOS_BLUR) 3 else 2
             val pad = size * 0.13f
             val gap = size * 0.06f
             val mini = (size - pad * 2 - gap * (perRow - 1)) / perRow
+            val iosFolderShape = RoundedCornerShape(size * 0.225f)
+            val resolvedMiniShape = RoundedCornerShape(if (style == FolderStyle.IOS_BLUR) mini * 0.225f else mini * 0.26f)
+            val containerShape = if (style == FolderStyle.IOS_BLUR) iosFolderShape else shape
             Box(
                 modifier = modifier
                     .size(size)
-                    .clip(if (style == FolderStyle.IOS_BLUR) RoundedCornerShape(27) else shape)
+                    .clip(containerShape)
                     .background(if (LocalOmniLiquidGlass.current) Color(0x3DFFFFFF) else Color(0x59FFFFFF))
-                    .border(0.5.dp, Color(0x40FFFFFF), if (style == FolderStyle.IOS_BLUR) RoundedCornerShape(27) else shape)
+                    .border(0.5.dp, Color(0x40FFFFFF), containerShape)
                     .padding(pad)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                     apps.take(perRow * perRow).chunked(perRow).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                            row.forEach { a -> AppIconImage(a, mini, miniShape) }
+                            row.forEach { a -> AppIconImage(a, mini, resolvedMiniShape) }
                         }
                     }
                 }
@@ -488,12 +511,12 @@ fun FolderIconTile(
     settings: LauncherSettings,
     iconSize: Dp,
     showLabel: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    shape: Shape = iconShapeToCompose(settings.iconShape)
 ) {
     val apps = remember(folder.appKeys, appMap) { folder.appKeys.mapNotNull { appMap[it] } }
     val badge = apps.sumOf { it.badgeCount }
     val customUri = settings.folderCustomIcons[folder.id]
-    val shape = iconShapeToCompose(settings.iconShape)
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
         Box {
             if (!customUri.isNullOrBlank()) {

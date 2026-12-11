@@ -69,6 +69,7 @@ import com.omnihome.launcher.ui.components.AppIconButton
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.AppIconTile
 import com.omnihome.launcher.ui.components.BoundsHolder
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.ui.components.FolderIconImage
 import com.omnihome.launcher.ui.components.IconLabel
 import com.omnihome.launcher.ui.components.LabelShadow
@@ -623,7 +624,7 @@ private fun SmartHomePage(
                         val doubleKey = cfg.doubleTap[app.key]?.takeIf { it in appMap }
                         val popupId = cfg.popupWidgets[app.key]?.takeIf { id -> settings.widgets.any { it.id == id } }
                         val onDouble: (() -> Unit)? = if (doubleKey != null) {
-                            { vm.launchKey(doubleKey, appBounds[app.key]) }
+                            { vm.launchKey(doubleKey, vm.boundsTracker.visibleBoundsFor(app.key) ?: appBounds[app.key]) }
                         } else null
                         val isDragged = dragKey == app.key
                         val isHoverTarget = dragKey != null && hoverKey == app.key && dragKey != app.key
@@ -654,7 +655,7 @@ private fun SmartHomePage(
                                 iconSize = size,
                                 showLabel = label,
                                 onTap = {
-                                    if (!reorderMode) vm.launchApp(app, appBounds[app.key])
+                                    if (!reorderMode) vm.launchApp(app, vm.boundsTracker.visibleBoundsFor(app.key) ?: appBounds[app.key])
                                 },
                                 onDoubleTap = if (reorderMode) null else onDouble,
                                 onSwipeUp = if (reorderMode) null else {
@@ -941,16 +942,22 @@ private fun CategoryTab(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SmartAppRow(app: AppEntry, settings: LauncherSettings, vm: MainViewModel) {
+private fun SmartAppRow(
+    app: AppEntry,
+    settings: LauncherSettings,
+    vm: MainViewModel,
+    iconSize: Dp = 44.dp * (settings.iconSizePercent / 100f)
+) {
     val haptics = LocalHapticFeedback.current
     val bounds = remember { BoundsHolder() }
+    val iconBounds = remember { BoundsHolder() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
             .combinedClickable(
-                onClick = { vm.launchApp(app, bounds.rect) },
+                onClick = { vm.launchApp(app, if (iconBounds.rect.width > 4f) iconBounds.rect else bounds.rect) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     vm.showAppMenu(AppMenuRequest(app.key, bounds.rect))
@@ -958,7 +965,14 @@ private fun SmartAppRow(app: AppEntry, settings: LauncherSettings, vm: MainViewM
             )
             .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
-        AppIconImage(app, 44.dp * (settings.iconSizePercent / 100f), iconShapeToCompose(settings.iconShape))
+        AppIconImage(
+            app,
+            iconSize,
+            iconShapeToCompose(settings.iconShape),
+            modifier = Modifier
+                .trackIconBounds(app.key)
+                .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() }
+        )
         Spacer(Modifier.width(16.dp))
         Text(
             app.displayName, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1058,116 +1072,126 @@ private fun SmartAppPage(vm: MainViewModel, settings: LauncherSettings, apps: Li
 
     @Composable
     fun AppGrid(modifier: Modifier) {
-        if (cfg.appPageList) {
-            LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp), modifier = modifier) {
-                items(folderList, key = { "smart_dfld_row_${it.id}" }) { folder ->
-                    SmartDrawerFolderRow(
-                        folder = folder,
-                        appMap = appMap,
-                        settings = settings,
-                        onClick = { openDrawerFolderId = folder.id },
-                        onLongClick = { rect -> drawerFolderMenu = folder.id to rect }
-                    )
+        BoxWithConstraints(modifier) {
+            val gridW = maxWidth
+            val drawerIconSize = computeGridIconSizeDp(
+                widthDp = gridW.value,
+                columns = columns,
+                sideMarginDp = 10f,
+                iconSizePercent = settings.iconSizePercent
+            ).dp
+            val rowIconSize = (gridW * 0.112f).coerceIn(36.dp, 54.dp) * (settings.iconSizePercent / 100f)
+            if (cfg.appPageList) {
+                LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+                    items(folderList, key = { "smart_dfld_row_${it.id}" }) { folder ->
+                        SmartDrawerFolderRow(
+                            folder = folder,
+                            appMap = appMap,
+                            settings = settings,
+                            onClick = { openDrawerFolderId = folder.id },
+                            onLongClick = { rect -> drawerFolderMenu = folder.id to rect }
+                        )
+                    }
+                    items(shown, key = { it.key }) { app -> SmartAppRow(app, settings, vm, iconSize = rowIconSize) }
                 }
-                items(shown, key = { it.key }) { app -> SmartAppRow(app, settings, vm) }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = modifier
-            ) {
-                items(folderList, key = { "smart_dfld_tile_${it.id}" }) { folder ->
-                    SmartDrawerFolderTile(
-                        folder = folder,
-                        appMap = appMap,
-                        settings = settings,
-                        iconSize = 54.dp * (settings.iconSizePercent / 100f),
-                        showLabel = cfg.appPageLabels,
-                        onClick = { openDrawerFolderId = folder.id },
-                        onLongClick = { rect -> drawerFolderMenu = folder.id to rect }
-                    )
-                }
-                items(shown, key = { it.key }) { app ->
-                    var cellBounds by remember { mutableStateOf(Rect.Zero) }
-                    val isNewApp = app.firstInstallTime > newSinceMs
-                    Box(
-                        modifier = Modifier
-                            .onGloballyPositioned { cellBounds = it.boundsInRoot() }
-                            .then(
-                                if (!organizeMode) Modifier
-                                else Modifier.pointerInput(app.key, shown) {
-                                    detectDragGestures(
-                                        onDragStart = { off ->
-                                            dragApp = app
-                                            dragPos = cellBounds.topLeft + off
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragPos += dragAmount
-                                        },
-                                        onDragEnd = {
-                                            val dropped = dragApp
-                                            val dropPt = dragPos
-                                            dragApp = null
-                                            if (dropped != null) {
-                                                val hitCat = tabBounds.entries.firstOrNull { (_, r) -> r.contains(dropPt) }?.key
-                                                if (hitCat != null) {
-                                                    vm.updateSettings { s ->
-                                                        SmartOps.update(s) { c ->
-                                                            c.copy(appCategories = c.appCategories + (dropped.key to hitCat))
-                                                        }
-                                                    }
-                                                } else if (sort == SmartSort.MANUAL) {
-                                                    val cur = shown.map { it.key }.toMutableList()
-                                                    val idx = cur.indexOf(dropped.key)
-                                                    if (idx > 0) {
-                                                        cur.removeAt(idx)
-                                                        cur.add(0, dropped.key)
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(folderList, key = { "smart_dfld_tile_${it.id}" }) { folder ->
+                        SmartDrawerFolderTile(
+                            folder = folder,
+                            appMap = appMap,
+                            settings = settings,
+                            iconSize = drawerIconSize,
+                            showLabel = cfg.appPageLabels,
+                            onClick = { openDrawerFolderId = folder.id },
+                            onLongClick = { rect -> drawerFolderMenu = folder.id to rect }
+                        )
+                    }
+                    items(shown, key = { it.key }) { app ->
+                        var cellBounds by remember { mutableStateOf(Rect.Zero) }
+                        val isNewApp = app.firstInstallTime > newSinceMs
+                        Box(
+                            modifier = Modifier
+                                .onGloballyPositioned { cellBounds = it.boundsInRoot() }
+                                .then(
+                                    if (!organizeMode) Modifier
+                                    else Modifier.pointerInput(app.key, shown) {
+                                        detectDragGestures(
+                                            onDragStart = { off ->
+                                                dragApp = app
+                                                dragPos = cellBounds.topLeft + off
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragPos += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                val dropped = dragApp
+                                                val dropPt = dragPos
+                                                dragApp = null
+                                                if (dropped != null) {
+                                                    val hitCat = tabBounds.entries.firstOrNull { (_, r) -> r.contains(dropPt) }?.key
+                                                    if (hitCat != null) {
                                                         vm.updateSettings { s ->
-                                                            SmartOps.update(s) { c -> c.copy(manualOrder = cur) }
+                                                            SmartOps.update(s) { c ->
+                                                                c.copy(appCategories = c.appCategories + (dropped.key to hitCat))
+                                                            }
+                                                        }
+                                                    } else if (sort == SmartSort.MANUAL) {
+                                                        val cur = shown.map { it.key }.toMutableList()
+                                                        val idx = cur.indexOf(dropped.key)
+                                                        if (idx > 0) {
+                                                            cur.removeAt(idx)
+                                                            cur.add(0, dropped.key)
+                                                            vm.updateSettings { s ->
+                                                                SmartOps.update(s) { c -> c.copy(manualOrder = cur) }
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
-                                        },
-                                        onDragCancel = { dragApp = null }
-                                    )
-                                }
-                            )
-                    ) {
-                        AppIconButton(
-                            app = app,
-                            settings = settings,
-                            iconSize = 54.dp * (settings.iconSizePercent / 100f),
-                            showLabel = cfg.appPageLabels,
-                            onClick = { vm.launchApp(app) },
-                            onClickWithBounds = { rect ->
-                                if (organizeMode && sort == SmartSort.MANUAL) {
-                                    val cur = shown.map { it.key }.toMutableList()
-                                    val idx = cur.indexOf(app.key)
-                                    if (idx > 0) {
-                                        val tmp = cur[idx - 1]
-                                        cur[idx - 1] = cur[idx]
-                                        cur[idx] = tmp
-                                        vm.updateSettings { s -> SmartOps.update(s) { c -> c.copy(manualOrder = cur) } }
+                                            },
+                                            onDragCancel = { dragApp = null }
+                                        )
                                     }
-                                } else {
-                                    vm.launchApp(app, rect)
-                                }
-                            },
-                            onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
-                        )
-                        if (isNewApp) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(start = 6.dp, top = 2.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(tokens.accent)
+                                )
+                        ) {
+                            AppIconButton(
+                                app = app,
+                                settings = settings,
+                                iconSize = drawerIconSize,
+                                showLabel = cfg.appPageLabels,
+                                onClick = { vm.launchApp(app) },
+                                onClickWithBounds = { rect ->
+                                    if (organizeMode && sort == SmartSort.MANUAL) {
+                                        val cur = shown.map { it.key }.toMutableList()
+                                        val idx = cur.indexOf(app.key)
+                                        if (idx > 0) {
+                                            val tmp = cur[idx - 1]
+                                            cur[idx - 1] = cur[idx]
+                                            cur[idx] = tmp
+                                            vm.updateSettings { s -> SmartOps.update(s) { c -> c.copy(manualOrder = cur) } }
+                                        }
+                                    } else {
+                                        vm.launchApp(app, rect)
+                                    }
+                                },
+                                onLongClick = { vm.showAppMenu(AppMenuRequest(app.key, it)) }
                             )
+                            if (isNewApp) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(start = 6.dp, top = 2.dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(tokens.accent)
+                                )
+                            }
                         }
                     }
                 }
@@ -1520,13 +1544,21 @@ private fun SmartSearchPage(
             .take(16)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = maxWidth
+        val searchIconSize = computeGridIconSizeDp(
+            widthDp = w.value - 32f,
+            columns = 4,
+            sideMarginDp = 4f,
+            iconSizePercent = settings.iconSizePercent
+        ).dp
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -1606,7 +1638,7 @@ private fun SmartSearchPage(
                 AppIconButton(
                     app = app,
                     settings = settings,
-                    iconSize = 52.dp,
+                    iconSize = searchIconSize,
                     showLabel = true,
                     onClick = { vm.launchApp(app) },
                     onClickWithBounds = { rect -> vm.launchApp(app, rect) },
@@ -1629,6 +1661,7 @@ private fun SmartSearchPage(
                 Spacer(Modifier.width(8.dp))
                 Text("Search ${settings.searchEngine.title} for \"$q\"", color = Color.White, fontSize = 13.sp)
             }
+        }
         }
     }
 }

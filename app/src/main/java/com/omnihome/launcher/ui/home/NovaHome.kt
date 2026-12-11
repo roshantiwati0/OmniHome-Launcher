@@ -2,7 +2,9 @@ package com.omnihome.launcher.ui.home
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -250,6 +252,27 @@ private fun NovaIndicator(style: NovaPageIndicator, current: Int, count: Int) {
     when (style) {
         NovaPageIndicator.DOTS -> PageDots(current, count)
         NovaPageIndicator.NONE -> Unit
+        NovaPageIndicator.PILL -> {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0x36FFFFFF))
+                    .border(0.6.dp, Color(0x4DFFFFFF), CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                repeat(count) { i ->
+                    val pillW by animateDpAsState(targetValue = if (i == current) 16.dp else 5.dp, label = "novaPillW")
+                    Box(
+                        Modifier
+                            .size(width = pillW, height = 5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (i == current) 0.96f else 0.48f))
+                    )
+                }
+            }
+        }
         NovaPageIndicator.NUMBERS -> Text(
             "${current + 1} / $count",
             color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium,

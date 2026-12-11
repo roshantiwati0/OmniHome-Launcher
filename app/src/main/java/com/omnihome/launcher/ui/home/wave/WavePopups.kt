@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -104,6 +105,7 @@ import com.omnihome.launcher.ui.components.MenuHeader
 import com.omnihome.launcher.ui.components.MenuRow
 import com.omnihome.launcher.ui.components.NotificationCard
 import com.omnihome.launcher.ui.components.ShortcutRow
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.ui.theme.iconShapeToCompose
 import com.omnihome.launcher.ui.widgets.WidgetView
 import kotlin.math.roundToInt
@@ -167,34 +169,46 @@ fun WaveAppPopup(
                 )
             }
             folderApps.chunked(4).forEach { rowApps ->
-                Row(
+                BoxWithConstraints(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp)
                 ) {
-                    rowApps.forEach { a ->
-                        val cellBounds = remember { BoundsHolder() }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(1f)
-                                .onGloballyPositioned { cellBounds.rect = it.boundsInRoot() }
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    vm.launchApp(a, cellBounds.rect)
-                                    onDismiss()
-                                }
-                                .padding(vertical = 8.dp, horizontal = 2.dp)
-                        ) {
-                            WaveIcon(a, 42.dp, shape, look.iconFilter, iconLook = look.iconLook)
-                            Text(
-                                a.displayName, color = Color.White, fontSize = 11.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
+                    val rowW = maxWidth
+                    val popupIcon = (rowW * 0.145f).coerceIn(32.dp, 54.dp) * (settings.iconSizePercent / 100f)
+                    Row(Modifier.fillMaxWidth()) {
+                        rowApps.forEach { a ->
+                            val cellBounds = remember { BoundsHolder() }
+                            val iconBounds = remember { BoundsHolder() }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onGloballyPositioned { cellBounds.rect = it.boundsInRoot() }
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val launchRect = if (iconBounds.rect.width > 4f) iconBounds.rect else cellBounds.rect
+                                        vm.launchApp(a, launchRect)
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 2.dp)
+                            ) {
+                                WaveIcon(
+                                    a, popupIcon, shape, look.iconFilter,
+                                    modifier = Modifier
+                                        .trackIconBounds(a.key)
+                                        .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() },
+                                    iconLook = look.iconLook
+                                )
+                                Text(
+                                    a.displayName, color = Color.White, fontSize = 11.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
                         }
+                        repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -299,8 +313,8 @@ fun WaveAppPopup(
             }
         }
         MenuDivider()
-        MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
-            vm.openInWorkbench(app.key)
+        MenuRow(Icons.Rounded.Layers, "Add to Workbench") {
+            vm.addToWorkbenchStrip(app.key)
             onDismiss()
         }
         MenuRow(Icons.Rounded.Tune, if (info == null) "Add a folder or widget here" else "Change folder and widget") {

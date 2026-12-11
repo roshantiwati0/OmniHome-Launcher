@@ -68,7 +68,7 @@ object SettingsSearchIndex {
         // Category 8: Widgets & Studio
         SettingSearchEntry("Widgets & Widget Studio", "widget picker studio custom card widgy", "Widgets & Studio", 4, SettingsCategory.WIDGETS_STUDIO),
         // Category 9: Workbench
-        SettingSearchEntry("Workbench multi-window workspace", "split screen freeform multi window sets", "Workbench", 1, SettingsCategory.WORKBENCH),
+        SettingSearchEntry("Workbench handle & edge strip", "workbench handle strip side height in all apps split screen freeform multi window sets", "Workbench", 1, SettingsCategory.WORKBENCH),
         // Category 10: Gestures & Edge
         SettingSearchEntry("Home gestures", "double tap swipe up down pinch two finger home button workbench", "Gestures & Edge", 3, SettingsCategory.GESTURES_EDGE),
         SettingSearchEntry("Choose app for gesture", "gesture open app launch custom app slot", "Gestures & Edge", 3, SettingsCategory.GESTURES_EDGE),

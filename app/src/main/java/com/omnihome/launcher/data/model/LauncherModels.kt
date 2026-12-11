@@ -528,7 +528,7 @@ data class TodoItem(
 data class GestureConfig(
     val doubleTap: GestureAction = GestureAction.LOCK_SCREEN,
     val swipeUp: GestureAction = GestureAction.OPEN_DRAWER,
-    val swipeDown: GestureAction = GestureAction.NOTIFICATION_SHADE,
+    val swipeDown: GestureAction = GestureAction.OPEN_SEARCH,
     val swipeDownRightCorner: GestureAction = GestureAction.OPEN_CONTROL_CENTER,
     val twoFingerSwipeUp: GestureAction = GestureAction.OPEN_SETTINGS,
     val twoFingerSwipeDown: GestureAction = GestureAction.QUICK_SETTINGS,
@@ -569,6 +569,21 @@ fun defaultDrawerTabs(): List<DrawerTab> = listOf(
 )
 
 @Serializable
+enum class WorkbenchHandleSide(val title: String) {
+    LEFT("Left"),
+    RIGHT("Right")
+}
+
+@Serializable
+data class WorkbenchStripConfig(
+    val showHandleInAllApps: Boolean = true,
+    val side: WorkbenchHandleSide = WorkbenchHandleSide.LEFT,
+    val handleHeightDp: Int = 64,
+    val handlePositionFraction: Float = 0.48f,
+    val activeKeys: List<String> = emptyList()
+)
+
+@Serializable
 data class LauncherSettings(
     val onboardingDone: Boolean = false,
     val homeMode: HomeMode = HomeMode.GRID,
@@ -578,7 +593,7 @@ data class LauncherSettings(
     val labelSizeSp: Int = 12,
     val drawerStyle: DrawerStyle = DrawerStyle.VERTICAL,
     val drawerColumns: Int = 5,
-    val folderStyle: FolderStyle = FolderStyle.GRID,
+    val folderStyle: FolderStyle = FolderStyle.IOS_BLUR,
     val badgeStyle: BadgeStyle = BadgeStyle.NUMERIC,
     val enableSubgridPositioning: Boolean = false,
     val infiniteHomeScroll: Boolean = false,
@@ -605,7 +620,7 @@ data class LauncherSettings(
     val appOverrides: Map<String, AppOverride> = emptyMap(),
     val folders: List<HomeFolder> = emptyList(),
     val widgets: List<WidgetInstance> = emptyList(),
-    val nova: DesktopLayout = DesktopLayout(columns = 5, rows = 6, dockColumns = 5),
+    val nova: DesktopLayout = DesktopLayout(columns = 4, rows = 6, dockColumns = 4),
     /** Nova style only: scroll effect, dock pages, drawer, folders, gestures. See NovaModels.kt. */
     val novaConfig: NovaConfig = NovaConfig(),
     val ios: DesktopLayout = DesktopLayout(columns = 4, rows = 6, dockColumns = 4),
@@ -642,6 +657,7 @@ data class LauncherSettings(
     val workbenchSets: List<WorkbenchSet> = emptyList(),
     val recentWorkbenchSetIds: List<String> = emptyList(),
     val workbenchGuideShown: Boolean = false,
+    val workbenchStrip: WorkbenchStripConfig = WorkbenchStripConfig(),
     val atomicCards: Map<String, AtomicCardConfig> = emptyMap(),
     val bigFolders: List<String> = emptyList(),
     val folderCustomIcons: Map<String, String> = emptyMap(),

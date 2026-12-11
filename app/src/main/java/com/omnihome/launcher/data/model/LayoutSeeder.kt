@@ -78,22 +78,87 @@ object LayoutSeeder {
 
         // ---------------------------------------------------------------- Nova
         if (!s.nova.seeded) {
-            val picks = commonPicks(Picker(apps, roles))
-            var layout = s.nova.copy(items = emptyList(), pageCount = 1)
-            val cols = layout.columns
-            val rows = layout.rows
-            val search = widget(ReadyWidgetKind.SEARCH_BAR)
-            layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, search.id, 0, 0f, 0f, cols, 1))
-            val clock = widget(ReadyWidgetKind.WEATHER_HOURLY)
-            layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, clock.id, 0, 0f, 1f, cols, 2))
-            val dock = picks.take(layout.dockColumns)
+            val picker = Picker(apps, roles)
+            val picks = commonPicks(picker)
+            val allKeys = picker.fill(26, picks)
+            val cols = s.nova.columns.coerceIn(3, 7)
+            val rows = s.nova.rows.coerceIn(4, 8)
+            val dockCount = s.nova.dockColumns.coerceIn(1, 5)
+            val dock = allKeys.take(dockCount)
+            val rest = allKeys.drop(dockCount)
+            var layout = s.nova.copy(items = emptyList(), pageCount = 2)
+            var folders = s.folders
+            var bigFolders = s.bigFolders
+            val glassStyle = WidgetStyle(background = WidgetBackground.GLASS, cornerRadiusDp = 24f)
+
             dock.forEachIndexed { i, key ->
                 layout = layout.withItem(GridItem(newId("i"), GridItemType.APP, key, DOCK_PAGE, i.toFloat(), 0f))
             }
-            picks.drop(layout.dockColumns).take(cols).forEachIndexed { i, key ->
-                layout = layout.withItem(GridItem(newId("i"), GridItemType.APP, key, 0, i.toFloat(), (rows - 1).toFloat()))
+
+            // Page 0: 4x2 glassy weather/clock widget + 2x2 atomic card + 2x2 big folder + 3x3 blurred folder + apps
+            val heroWeather = widget(ReadyWidgetKind.WEATHER_HOURLY, glassStyle)
+            layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, heroWeather.id, 0, 0f, 0f, cols, 2))
+
+            var cursor = 0
+            if (rows >= 5 && rest.size > cursor) {
+                val atomicKey = rest[cursor++]
+                layout = layout.withItem(GridItem(newId("i"), GridItemType.APP, atomicKey, 0, 0f, 2f, 2, 2))
             }
-            s = s.copy(nova = layout.copy(seeded = true))
+            if (rows >= 5 && cols >= 4) {
+                val leftForBig = rest.size - cursor
+                if (leftForBig >= 4) {
+                    val bigApps = rest.subList(cursor, cursor + 4).toList()
+                    cursor += 4
+                    val bigId = newId("fld")
+                    folders = folders + HomeFolder(id = bigId, name = "Everyday", appKeys = bigApps, style = FolderStyle.IOS_BLUR)
+                    bigFolders = bigFolders + bigId
+                    layout = layout.withItem(GridItem(newId("i"), GridItemType.FOLDER, bigId, 0, 2f, 2f, 2, 2))
+                } else {
+                    val calWidget = widget(ReadyWidgetKind.MONTH_CALENDAR, glassStyle)
+                    layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, calWidget.id, 0, 2f, 2f, 2, 2))
+                }
+            }
+
+            val iconStartRow = if (rows >= 5) 4 else (rows - 1).coerceAtLeast(2)
+            for (r in iconStartRow until rows) {
+                for (c in 0 until cols) {
+                    if (r == iconStartRow && c == 0 && (rest.size - cursor) >= (cols + 3)) {
+                        val compactCount = minOf(4, rest.size - cursor - cols)
+                        if (compactCount >= 2) {
+                            val compactApps = rest.subList(cursor, cursor + compactCount).toList()
+                            cursor += compactCount
+                            val fldId = newId("fld")
+                            folders = folders + HomeFolder(id = fldId, name = "Tools", appKeys = compactApps, style = FolderStyle.IOS_BLUR)
+                            layout = layout.withItem(GridItem(newId("i"), GridItemType.FOLDER, fldId, 0, c.toFloat(), r.toFloat()))
+                            continue
+                        }
+                    }
+                    if (cursor < rest.size) {
+                        layout = layout.withItem(GridItem(newId("i"), GridItemType.APP, rest[cursor++], 0, c.toFloat(), r.toFloat()))
+                    }
+                }
+            }
+
+            // Page 1: weekly weather + battery + calendar glassy cards + more apps
+            val weekWeather = widget(ReadyWidgetKind.WEATHER_WEEK, glassStyle)
+            layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, weekWeather.id, 1, 0f, 0f, cols, 2))
+            if (rows >= 5) {
+                val battery = widget(ReadyWidgetKind.DUAL_BATTERY, glassStyle)
+                layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, battery.id, 1, 0f, 2f, minOf(2, cols), 2))
+                if (cols >= 4) {
+                    val agenda = widget(ReadyWidgetKind.NEXT_EVENT, glassStyle)
+                    layout = layout.withItem(GridItem(newId("i"), GridItemType.WIDGET, agenda.id, 1, 2f, 2f, 2, 2))
+                }
+            }
+            for (r in iconStartRow until rows) {
+                for (c in 0 until cols) {
+                    if (cursor < rest.size) {
+                        layout = layout.withItem(GridItem(newId("i"), GridItemType.APP, rest[cursor++], 1, c.toFloat(), r.toFloat()))
+                    }
+                }
+            }
+
+            s = s.copy(nova = layout.copy(seeded = true), folders = folders, bigFolders = bigFolders)
         }
 
         // ----------------------------------------------------------------- iOS

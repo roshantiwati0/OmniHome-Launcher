@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omnihome.launcher.MainViewModel
 import com.omnihome.launcher.data.model.*
+import com.omnihome.launcher.services.OmniAccessibilityService
 import com.omnihome.launcher.ui.components.*
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
+import kotlin.math.roundToInt
 
 @Composable
 fun WidgetsStudioSettingsPage(vm: MainViewModel, settings: LauncherSettings) {
@@ -45,10 +47,66 @@ fun WidgetsStudioSettingsPage(vm: MainViewModel, settings: LauncherSettings) {
 
 @Composable
 fun WorkbenchSettingsPage(vm: MainViewModel, settings: LauncherSettings) {
-    SectionCard("Workbench") {
+    val strip = settings.workbenchStrip
+    val resumeTick by vm.resumeTick.collectAsState()
+    val accessibilityOn = remember(resumeTick) { OmniAccessibilityService.isConnected() }
+
+    SectionCard("In-app Workbench strip") {
+        SwitchRow(
+            title = "Show Workbench handle in all apps",
+            checked = strip.showHandleInAllApps,
+            subtitle = if (accessibilityOn) {
+                "Swipe or tap the edge handle inside any app to switch Workbench apps"
+            } else {
+                "Turn on Accessibility below so the handle works inside other apps"
+            }
+        ) { on ->
+            vm.updateSettings { it.copy(workbenchStrip = it.workbenchStrip.copy(showHandleInAllApps = on)) }
+            if (on && !accessibilityOn) {
+                vm.requestPermission("accessibility")
+            }
+        }
+        ChoiceRow(
+            title = "Handle side",
+            options = WorkbenchHandleSide.entries,
+            selected = strip.side,
+            label = { it.title }
+        ) { side ->
+            vm.updateSettings { it.copy(workbenchStrip = it.workbenchStrip.copy(side = side)) }
+        }
+        ChoiceRow(
+            title = "Handle height",
+            options = listOf(48, 64, 88),
+            selected = strip.handleHeightDp,
+            label = { "${it} dp" }
+        ) { h ->
+            vm.updateSettings { it.copy(workbenchStrip = it.workbenchStrip.copy(handleHeightDp = h)) }
+        }
+        var pos by remember(strip.handlePositionFraction) { mutableFloatStateOf(strip.handlePositionFraction) }
+        SliderRow(
+            title = "Handle vertical position",
+            valueText = "${(pos * 100).roundToInt()}%",
+            value = pos,
+            range = 0.2f..0.8f,
+            onFinished = {
+                vm.updateSettings { it.copy(workbenchStrip = it.workbenchStrip.copy(handlePositionFraction = pos)) }
+            }
+        ) { pos = it }
+        if (!accessibilityOn) {
+            ClickRow(
+                title = "Enable Accessibility for in-app strip",
+                subtitle = "Needed to draw the Workbench strip & handle inside every app",
+                value = "Off"
+            ) {
+                vm.requestPermission("accessibility")
+            }
+        }
+    }
+
+    SectionCard("Edit & save sets") {
         ClickRow(
-            title = "Open Workbench",
-            subtitle = "Drag 2–5 apps, resize split panes & save reusable sets",
+            title = "Edit Workbench sets",
+            subtitle = "Arrange 2–5 apps, test layouts & save reusable sets (${strip.activeKeys.size}/5 in strip)",
             value = "${settings.workbenchSets.size} sets"
         ) {
             vm.setSettingsOpen(false)

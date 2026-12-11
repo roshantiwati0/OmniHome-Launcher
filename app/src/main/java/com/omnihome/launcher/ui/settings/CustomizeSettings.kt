@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +49,7 @@ import com.omnihome.launcher.data.model.WidgetFont
 import com.omnihome.launcher.ui.components.AppIconTile
 import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.ui.components.ChoiceRow
+import com.omnihome.launcher.ui.home.computeGridIconSizeDp
 import com.omnihome.launcher.ui.components.ClickRow
 import com.omnihome.launcher.ui.components.HapticsLevel
 import com.omnihome.launcher.ui.components.SectionCard
@@ -334,14 +336,16 @@ fun LiveHomeCustomizePreview(
     val isFullBar = !isIos && dockStyle == NovaDockStyle.FULL_BAR
     val showBackdrop = isIos || dockStyle != NovaDockStyle.TRANSPARENT || settings.dockShowGlassBackground
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(tokens.wallpaperBrush)
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
-            .padding(top = 14.dp, bottom = if (isFullBar) 0.dp else 12.dp)
-    ) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val w = maxWidth
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(tokens.wallpaperBrush)
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                .padding(top = 14.dp, bottom = if (isFullBar) 0.dp else 12.dp)
+        ) {
         Text(
             text = "LIVE PREVIEW  •  ${settings.homeMode.title.uppercase()}",
             color = Color.White.copy(alpha = 0.8f),
@@ -361,7 +365,12 @@ fun LiveHomeCustomizePreview(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
-            val previewIcon = (42f * (settings.iconSizePercent / 100f)).coerceIn(30f, 54f).dp
+            val previewIcon = (computeGridIconSizeDp(
+                widthDp = w.value,
+                columns = settings.nova.columns.coerceIn(3, 7),
+                sideMarginDp = 16f,
+                iconSizePercent = settings.iconSizePercent
+            ) * 0.78f).coerceIn(28f, 62f).dp
             if (sampleApps.isEmpty()) {
                 repeat(4) {
                     Box(
@@ -399,14 +408,14 @@ fun LiveHomeCustomizePreview(
                 .background(Color(nova.dockBgColor).copy(alpha = nova.dockBgAlpha.coerceIn(0.2f, 1f)))
                 .border(0.8.dp, Color.White.copy(alpha = 0.28f), dockShape)
         } else {
-            val frost = if (isLight) Color(0x9EF4F6FA) else Color(0x5C121624)
+            val frost = if (isLight) Color(0x9EF4F6FA) else if (!isIos) Color(0x3DFFFFFF) else Color(0x5C121624)
             Modifier
                 .clip(dockShape)
                 .background(frost)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = if (liquid) 0.18f else 0.08f),
+                            Color.White.copy(alpha = if (liquid) 0.22f else 0.10f),
                             Color.Transparent
                         )
                     )
@@ -415,16 +424,16 @@ fun LiveHomeCustomizePreview(
                     1.dp,
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = if (isLight) 0.72f else 0.36f),
-                            Color.White.copy(alpha = 0.12f)
+                            Color.White.copy(alpha = if (isLight) 0.72f else if (!isIos) 0.44f else 0.36f),
+                            Color.White.copy(alpha = 0.14f)
                         )
                     ),
                     dockShape
                 )
         }
 
-        val dockPreviewIcon = (38f * (settings.iconSizePercent / 100f) * ((nova.dockIconPercent / 100f).coerceIn(0.7f, 1.3f)))
-            .coerceIn(26f, 48f).dp
+        val dockPreviewIcon = (w * 0.105f * (settings.iconSizePercent / 100f) * ((nova.dockIconPercent / 100f).coerceIn(0.7f, 1.3f)))
+            .coerceIn(26.dp, 56.dp)
 
         Row(
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -467,6 +476,7 @@ fun LiveHomeCustomizePreview(
                     Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(dockPreviewIcon * 0.48f))
                 }
             }
+        }
         }
     }
 }

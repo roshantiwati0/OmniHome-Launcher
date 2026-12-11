@@ -406,15 +406,26 @@ private fun EdgePanelSheetContent(
                         ) {
                             items(chosenApps, key = { it.key }) { app ->
                                 val itemBounds = remember { BoundsHolder() }
+                                val iconBounds = remember { BoundsHolder() }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .onGloballyPositioned { itemBounds.rect = it.boundsInRoot() }
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onLaunchApp(app, itemBounds.rect) }
+                                        .clickable {
+                                            val target = if (iconBounds.rect.width > 4f) iconBounds.rect else itemBounds.rect
+                                            onLaunchApp(app, target)
+                                        }
                                         .padding(6.dp)
                                 ) {
-                                    AppIconImage(app = app, size = 46.dp, shape = RoundedCornerShape(14.dp))
+                                    AppIconImage(
+                                        app = app,
+                                        size = 46.dp,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .trackIconBounds(app.key)
+                                            .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() }
+                                    )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = app.displayName,

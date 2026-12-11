@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,6 +84,7 @@ import com.omnihome.launcher.ui.components.AppPickerDialog
 import com.omnihome.launcher.ui.components.FolderIconImage
 import com.omnihome.launcher.ui.components.LabelShadow
 import com.omnihome.launcher.ui.components.MenuDivider
+import com.omnihome.launcher.ui.home.computeGridIconSizeDp
 import com.omnihome.launcher.ui.components.MenuHeader
 import com.omnihome.launcher.ui.components.MenuRow
 import com.omnihome.launcher.ui.components.MultiAppPickerDialog
@@ -535,8 +537,8 @@ fun SmartHomeIconMenu(
                     subtitle = "Home icon",
                     leading = { AppIconImage(app, 34.dp, iconShapeToCompose(settings.iconShape)) }
                 )
-                MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
-                    vm.openInWorkbench(appKey)
+                MenuRow(Icons.Rounded.Layers, "Add to Workbench") {
+                    vm.addToWorkbenchStrip(appKey)
                     onDismiss()
                 }
                 MenuRow(Icons.Rounded.TouchApp, "Double tap opens", trailing = doubleTarget?.displayName ?: "Off") { stage = 1 }
@@ -838,12 +840,20 @@ fun SmartFolderPopup(
         },
         alignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-        ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val w = maxWidth
+            val horizPad = (w * 0.061f).coerceIn(18.dp, 32.dp)
+            val cardInnerH = (w * 0.031f).coerceIn(10.dp, 18.dp)
+            val iconSize = minOf(
+                computeGridIconSizeDp(w.value, 3, sideMarginDp = horizPad.value + cardInnerH.value, iconSizePercent = settings.iconSizePercent).dp,
+                ((w - horizPad * 2 - cardInnerH * 2) / 3 - 10.dp).coerceAtLeast(24.dp)
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizPad)
+            ) {
             BasicTextField(
                 value = name,
                 onValueChange = { next ->
@@ -876,13 +886,13 @@ fun SmartFolderPopup(
                 modifier = Modifier
                     .fillMaxWidth()
                     .omniLiquidGlass(
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape((w * 0.071f).coerceIn(22.dp, 32.dp)),
                         tokens = tokens,
                         liquidGlass = liquid,
                         surfaceAlpha = 0.88f
                     )
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .padding(horizontal = 12.dp, vertical = 18.dp)
+                    .padding(horizontal = cardInnerH, vertical = 18.dp)
             ) {
                 if (apps.isEmpty()) {
                     Text(
@@ -904,7 +914,7 @@ fun SmartFolderPopup(
                             AppIconButton(
                                 app = app,
                                 settings = settings,
-                                iconSize = 56.dp,
+                                iconSize = iconSize,
                                 showLabel = true,
                                 onClick = {
                                     vm.launchApp(app)
@@ -965,6 +975,7 @@ fun SmartFolderPopup(
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 10.dp)
             )
+            }
         }
     }
 

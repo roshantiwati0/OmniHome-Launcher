@@ -233,14 +233,14 @@ fun LauncherWallpaperLayer(
             .fillMaxSize()
             .clipToBounds()
     ) { active ->
-        val parallaxModifier = if (settings.wallpaperScroll && active.photoUri != null) {
+        val parallaxModifier = if (settings.wallpaperScroll) {
             Modifier.graphicsLayer {
-                val scale = 1.08f
+                val scale = 1.10f
                 scaleX = scale
                 scaleY = scale
-                val maxShift = size.width * ((scale - 1f) / 2f) * 0.95f
-                val safeFraction = if (pageOffsetFraction.isFinite()) pageOffsetFraction.coerceIn(-1f, 1f) else 0f
-                translationX = (-safeFraction * maxShift).coerceIn(-maxShift, maxShift)
+                val maxShift = size.width * ((scale - 1f) / 2f) * 0.92f
+                val normalized = if (pageOffsetFraction.isFinite()) (pageOffsetFraction * 0.55f).coerceIn(-1f, 1f) else 0f
+                translationX = (-normalized * maxShift).coerceIn(-maxShift, maxShift)
             }
         } else {
             Modifier
@@ -257,6 +257,7 @@ fun LauncherWallpaperLayer(
             active.presetBrush != null -> Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(parallaxModifier)
                     .background(active.presetBrush)
             )
         }

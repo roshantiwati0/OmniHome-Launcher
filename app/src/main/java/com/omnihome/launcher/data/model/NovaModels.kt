@@ -22,7 +22,8 @@ enum class NovaPageIndicator(val title: String) {
     DOTS("Dots"),
     LINE("Line"),
     NUMBERS("Numbers"),
-    NONE("Off")
+    NONE("Off"),
+    PILL("Pill")
 }
 
 @Serializable
@@ -148,8 +149,8 @@ data class NovaBinding(
 data class NovaConfig(
     // desktop
     val scrollEffect: NovaScrollEffect = NovaScrollEffect.NONE,
-    val pageIndicator: NovaPageIndicator = NovaPageIndicator.DOTS,
-    val pagePadding: NovaPadding = NovaPadding.SMALL,
+    val pageIndicator: NovaPageIndicator = NovaPageIndicator.PILL,
+    val pagePadding: NovaPadding = NovaPadding.MEDIUM,
     val defaultPage: Int = 0,
     val lockDesktop: Boolean = false,
     val allowOverlap: Boolean = false,
@@ -160,7 +161,7 @@ data class NovaConfig(
     /** 0 means the frosted glass look. */
     val dockBgColor: Long = 0L,
     val dockBgAlpha: Float = 0.45f,
-    val dockBgRadius: Int = 28,
+    val dockBgRadius: Int = 30,
     // labels and badges on the desktop
     val labelColor: Long = 0xFFFFFFFF,
     val labelShadow: Boolean = true,
@@ -198,10 +199,10 @@ data class NovaConfig(
     // folders
     /** 0 means the theme's glass colour. */
     val folderBgColor: Long = 0L,
-    val folderBgAlpha: Float = 0.92f,
+    val folderBgAlpha: Float = 0.62f,
     val folderSort: NovaFolderSort = NovaFolderSort.MANUAL,
     /** 0 picks 3 or 4 by itself. */
-    val folderColumns: Int = 0,
+    val folderColumns: Int = 3,
     val folderWindow: NovaFolderWindow = NovaFolderWindow.CARD,
     /** Folders where a tap opens the first app and a swipe up opens the folder. */
     val folderTapFirst: List<String> = emptyList(),

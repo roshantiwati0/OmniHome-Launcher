@@ -78,6 +78,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -107,6 +108,7 @@ import com.omnihome.launcher.ui.components.detectSwipesOverChildren
 import com.omnihome.launcher.ui.components.executeLauncherPageHit
 import com.omnihome.launcher.ui.components.homeGestures
 import com.omnihome.launcher.ui.components.matchLauncherPages
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.ui.home.wave.WaveAlphabet
 import com.omnihome.launcher.ui.home.wave.WaveAppPopup
 import com.omnihome.launcher.ui.home.wave.WaveFavouritesEditor
@@ -348,46 +350,52 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
     BackHandler(enabled = widgetMenu != null) { widgetMenu = null }
     BackHandler(enabled = popup != null) { popup = null }
 
-    val startPad = if (cfg.alphabetOnLeft) 58.dp else 30.dp
-    val endPad = if (cfg.alphabetOnLeft) 30.dp else 58.dp
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = maxWidth
+        val waveMetrics = computeWaveLayoutMetrics(w.value, settings.iconSizePercent)
+        val alphaPad = waveMetrics.alphabetSidePadDp.dp
+        val oppPad = waveMetrics.oppositeSidePadDp.dp
+        val startPad = if (cfg.alphabetOnLeft) alphaPad else oppPad
+        val endPad = if (cfg.alphabetOnLeft) oppPad else alphaPad
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .homeGestures(vm, settings.gestures, onLongPress = { vm.setHomeMenuOpen(true) })
-            .pointerInput(settings.gestures) {
-                detectSwipesOverChildren(
-                    // a favourites list or unstacked widgets longer than the screen scroll instead
-                    enabled = { page == WavePage.HOME && popup == null && buttonMenu == null && widgetMenu == null && favScroll.maxValue == 0 },
-                    onSwipeUp = { vm.executeGesture(settings.gestures.swipeUp, "swipeUp") },
-                    onSwipeDown = { x, y ->
-                        if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner, "swipeDownRightCorner")
-                        else vm.executeGesture(settings.gestures.swipeDown, "swipeDown")
-                    }
-                )
-            }
-    ) {
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(start = startPad, end = endPad)
+                .homeGestures(vm, settings.gestures, onLongPress = { vm.setHomeMenuOpen(true) })
+                .pointerInput(settings.gestures) {
+                    detectSwipesOverChildren(
+                        // a favourites list or unstacked widgets longer than the screen scroll instead
+                        enabled = { page == WavePage.HOME && popup == null && buttonMenu == null && widgetMenu == null && favScroll.maxValue == 0 },
+                        onSwipeUp = { vm.executeGesture(settings.gestures.swipeUp, "swipeUp") },
+                        onSwipeDown = { x, y ->
+                            if (x > 0.72f && y < 0.3f) vm.executeGesture(settings.gestures.swipeDownRightCorner, "swipeDownRightCorner")
+                            else vm.executeGesture(settings.gestures.swipeDown, "swipeDown")
+                        }
+                    )
+                }
         ) {
-            when (page) {
-                WavePage.HOME -> {
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val pageHeightPx = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .verticalScroll(favScroll)
-                        ) {
-                            Layout(
-                                content = {
-                                    Column(Modifier.fillMaxWidth()) {
-                                        Spacer(Modifier.height(34.dp))
-                                        WaveHeader(telemetry, settings, look, vm)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(start = startPad, end = endPad)
+            ) {
+                when (page) {
+                    WavePage.HOME -> {
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val pageH = maxHeight
+                            val pageHeightPx = with(LocalDensity.current) { pageH.roundToPx() }
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(favScroll)
+                            ) {
+                                Layout(
+                                    content = {
+                                        Column(Modifier.fillMaxWidth()) {
+                                            Spacer(Modifier.height(waveMetrics.headerTopGapDp.dp))
+                                            WaveHeader(telemetry, settings, look, vm)
                                         if (cfg.showMedia && media.hasSession) {
                                             WaveMediaStrip(
                                                 media = media,
@@ -435,6 +443,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                                     settings = settings,
                                                     look = look,
                                                     large = true,
+                                                    iconSizeDp = waveMetrics.favIconDp,
                                                     onClick = { rect -> launchFromList(app, rect) },
                                                     onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
                                                     onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
@@ -576,6 +585,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                                 settings = settings,
                                 look = look,
                                 large = false,
+                                iconSizeDp = waveMetrics.listIconDp,
                                 onClick = { rect -> launchFromList(app, rect) },
                                 onLongPress = { rect -> vm.showAppMenu(AppMenuRequest(app.key, rect)) },
                                 onSwipe = { right, rect -> runSwipe(if (right) cfg.swipeRight else cfg.swipeLeft, app, rect) },
@@ -775,6 +785,7 @@ fun NiagaraHome(vm: MainViewModel, settings: LauncherSettings, appMap: Map<Strin
                 }
             )
         }
+        }
     }
 }
 
@@ -880,6 +891,7 @@ private fun WaveRow(
     settings: LauncherSettings,
     look: WaveLook,
     large: Boolean,
+    iconSizeDp: Float = (if (large) 42f else 38f) * settings.iconSizePercent.coerceIn(70, 140) / 100f,
     onClick: (Rect) -> Unit,
     onLongPress: (Rect) -> Unit,
     onSwipe: (right: Boolean, rect: Rect) -> Unit,
@@ -890,11 +902,12 @@ private fun WaveRow(
     val haptics = LocalHapticFeedback.current
     val tokens = LocalOmniTokens.current
     val bounds = remember { BoundsHolder() }
+    val iconBounds = remember { BoundsHolder() }
     val cfg = settings.wave
     val latestSwipe by rememberUpdatedState(onSwipe)
     var dragX by remember { mutableFloatStateOf(0f) }
     val shownX by animateFloatAsState(dragX, label = "rowSlide")
-    val iconSize = (if (large) 42f else 38f) * settings.iconSizePercent.coerceIn(70, 140) / 100f
+    val iconSize = iconSizeDp
     val align = when {
         look.center -> Alignment.CenterHorizontally
         look.right -> Alignment.End
@@ -940,7 +953,10 @@ private fun WaveRow(
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { onClick(bounds.rect) },
+                onClick = {
+                    val launchRect = if (iconBounds.rect.width > 4f) iconBounds.rect else bounds.rect
+                    onClick(launchRect)
+                },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongPress(bounds.rect)
@@ -950,7 +966,11 @@ private fun WaveRow(
             .padding(vertical = if (large) look.rowGap else (look.rowGap.value * 0.78f).dp)
     ) {
         if (settings.waveShowIcons && !look.right) {
-            Box {
+            Box(
+                modifier = Modifier
+                    .trackIconBounds(app.key)
+                    .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() }
+            ) {
                 WaveIcon(app, iconSize.dp, iconShapeToCompose(settings.iconShape), look.iconFilter, iconLook = look.iconLook)
                 if (isNew) {
                     Box(
@@ -1007,7 +1027,11 @@ private fun WaveRow(
         }
         if (settings.waveShowIcons && look.right) {
             Spacer(Modifier.width(16.dp))
-            Box {
+            Box(
+                modifier = Modifier
+                    .trackIconBounds(app.key)
+                    .onGloballyPositioned { if (it.isAttached) iconBounds.rect = it.boundsInRoot() }
+            ) {
                 WaveIcon(app, iconSize.dp, iconShapeToCompose(settings.iconShape), look.iconFilter, iconLook = look.iconLook)
                 if (isNew) {
                     Box(

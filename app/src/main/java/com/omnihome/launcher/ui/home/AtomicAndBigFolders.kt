@@ -46,10 +46,12 @@ import com.omnihome.launcher.data.model.WidgetInstance
 import com.omnihome.launcher.data.model.WidgetStyle
 import com.omnihome.launcher.ui.components.AppIconImage
 import com.omnihome.launcher.ui.components.NotificationBadge
+import com.omnihome.launcher.ui.components.trackIconBounds
 import com.omnihome.launcher.ui.look.omniLiquidGlass
 import com.omnihome.launcher.ui.theme.LocalOmniLiquidGlass
 import com.omnihome.launcher.ui.theme.LocalOmniTokens
 import com.omnihome.launcher.ui.theme.iconShapeToCompose
+import com.omnihome.launcher.ui.widgets.LocalWidgetDefaultCornerDp
 import com.omnihome.launcher.ui.widgets.ReadyWidget
 import com.omnihome.launcher.ui.workbench.WorkbenchSet
 
@@ -85,12 +87,13 @@ fun BigFolderHomeCard(
     val badgeTotal = apps.sumOf { it.badgeCount }
     val shape = iconShapeToCompose(settings.iconShape)
     val customUri = settings.folderCustomIcons[folder.id]
+    val cardCorner = LocalWidgetDefaultCornerDp.current ?: 24.dp
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .omniLiquidGlass(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(cardCorner),
                 tokens = tokens,
                 liquidGlass = liquid,
                 surfaceAlpha = if (liquid) 0.48f else 0.72f
@@ -171,7 +174,7 @@ fun BigFolderHomeCard(
                         }
                     } else if (app != null) {
                         Box {
-                            AppIconImage(app = app, size = iconSide, shape = shape)
+                            AppIconImage(app = app, size = iconSide, shape = shape, modifier = Modifier.trackIconBounds(app.key))
                             if (app.badgeCount > 0) {
                                 Box(
                                     modifier = Modifier
@@ -205,6 +208,7 @@ fun AtomicAppHomeCard(
     val shape = iconShapeToCompose(settings.iconShape)
     val atomicCfg = app?.let { settings.atomicCards[itemId] ?: settings.atomicCards[it.key] }
     val pairedKind = atomicCfg?.widgetKind
+    val cardCorner = LocalWidgetDefaultCornerDp.current ?: 24.dp
 
     if (pairedKind != null) {
         val syntheticWidget = remember(itemId, pairedKind, tokens.accent) {
@@ -219,7 +223,7 @@ fun AtomicAppHomeCard(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(cardCorner))
         ) {
             ReadyWidget(
                 widget = syntheticWidget,
@@ -253,7 +257,7 @@ fun AtomicAppHomeCard(
         modifier = modifier
             .fillMaxSize()
             .omniLiquidGlass(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(cardCorner),
                 tokens = tokens,
                 liquidGlass = liquid,
                 surfaceAlpha = if (liquid) 0.50f else 0.78f

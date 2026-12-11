@@ -420,8 +420,8 @@ fun AppMenuOverlay(vm: MainViewModel, mode: HomeMode) {
                 close()
             }
         }
-        MenuRow(Icons.Rounded.Layers, "Open in Workbench") {
-            vm.openInWorkbench(key)
+        MenuRow(Icons.Rounded.Layers, "Add to Workbench") {
+            vm.addToWorkbenchStrip(key)
             close()
         }
         var showCardSizes by remember(gridItemId, key) { mutableStateOf(false) }

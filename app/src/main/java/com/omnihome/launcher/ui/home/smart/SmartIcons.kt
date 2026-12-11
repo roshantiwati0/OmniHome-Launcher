@@ -46,6 +46,7 @@ import com.omnihome.launcher.ui.components.AppIconTile
 import com.omnihome.launcher.ui.components.BoundsHolder
 import com.omnihome.launcher.ui.components.FolderIconTile
 import com.omnihome.launcher.ui.home.categoryIcon
+import com.omnihome.launcher.ui.home.computeGridIconSizeDp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -279,6 +280,7 @@ fun SmartIcon(
         settings = settings,
         iconSize = iconSize,
         showLabel = showLabel,
+        trackLaunchBounds = true,
         modifier = modifier
             .onGloballyPositioned { bounds.rect = it.boundsInRoot() }
             .graphicsLayer {
@@ -403,11 +405,17 @@ fun <T> SmartFavouritesItems(
     content: @Composable (item: T, size: Dp, label: Boolean) -> Unit
 ) {
     if (items.isEmpty()) return
-    val base = 58.dp * (settings.iconSizePercent / 100f)
+    val refCols = cfg.homeColumns.coerceIn(3, 6)
+    val base = computeGridIconSizeDp(
+        widthDp = maxWidth.value,
+        columns = refCols,
+        sideMarginDp = 4f,
+        iconSizePercent = settings.iconSizePercent
+    ).dp
     when (cfg.homeLayout) {
         SmartHomeLayout.GRID -> {
-            val cols = cfg.homeColumns.coerceIn(3, 6)
-            val size = minOf(base, maxWidth / cols - 10.dp)
+            val cols = refCols
+            val size = base
             Column(modifier.fillMaxWidth()) {
                 items.chunked(cols).forEach { row ->
                     Row(

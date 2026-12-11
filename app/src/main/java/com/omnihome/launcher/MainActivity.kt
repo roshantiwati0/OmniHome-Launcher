@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +83,7 @@ import com.omnihome.launcher.data.model.LauncherSettings
 import com.omnihome.launcher.services.OmniNotificationListenerService
 import com.omnihome.launcher.ui.components.AppCloseAnimStyle
 import com.omnihome.launcher.ui.components.AppEditDialog
+import com.omnihome.launcher.ui.components.AppLaunchAnimatorOverlay
 import com.omnihome.launcher.ui.components.AppMenuOverlay
 import com.omnihome.launcher.ui.components.AppLaunchAnimStyle
 import com.omnihome.launcher.ui.components.AssistiveTouchOrb
@@ -90,6 +92,9 @@ import com.omnihome.launcher.ui.components.DynamicIslandPill
 import com.omnihome.launcher.ui.components.EdgePanelOverlay
 import com.omnihome.launcher.ui.components.FolderOverlay
 import com.omnihome.launcher.ui.components.HapticsLevel
+import com.omnihome.launcher.ui.components.HomeMotionDriver
+import com.omnihome.launcher.ui.components.LocalIconBoundsTracker
+import com.omnihome.launcher.ui.components.LocalOmniHiddenAppKey
 import com.omnihome.launcher.ui.components.LocalOmniMotion
 import com.omnihome.launcher.ui.components.LocalOmniPulsingAppKey
 import com.omnihome.launcher.ui.components.OmniMotion
@@ -282,6 +287,18 @@ class MainActivity : FragmentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        vm.onActivityStopped()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            vm.onWindowFocused()
+        }
+    }
+
     override fun onDestroy() {
         if (shakeListenerRegistered) {
             sensorManager?.unregisterListener(shakeListener)
@@ -406,6 +423,12 @@ class MainActivity : FragmentActivity() {
             intent.removeExtra("open_control_center")
             vm.closeAllOverlays()
             vm.setControlCenterOpen(true)
+            return
+        }
+        if (intent.getBooleanExtra("open_workbench", false)) {
+            intent.removeExtra("open_workbench")
+            vm.closeAllOverlays()
+            vm.setWorkbenchOpen(true)
             return
         }
         if (isNew && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
@@ -679,6 +702,8 @@ private fun LauncherRoot(
     val edgePanelOpen by vm.isEdgePanelOpen.collectAsState()
     val lockPageOpen by vm.isLockPageOpen.collectAsState()
     val appLaunchTransition by vm.appLaunchTransition.collectAsState()
+    val launchAnimSession by vm.launchAnimSession.collectAsState()
+    val hiddenAppKey by vm.hiddenAppKey.collectAsState()
     val pulsingAppKey by vm.pulsingAppKey.collectAsState()
     val lockedApp by vm.lockedAppPending.collectAsState()
     val vaultPrompt by vm.vaultPrompt.collectAsState()
@@ -692,6 +717,7 @@ private fun LauncherRoot(
     val motion = LocalOmniMotion.current
     val tokens = LocalOmniTokens.current
     val useBiometric = settings.useBiometricLock && biometricAvailable
+    val homeMotionDriver = remember { HomeMotionDriver() }
 
     // Back never leaves the launcher: it closes whatever is on top
     BackHandler(enabled = true) { vm.onBackPressed() }
@@ -719,29 +745,27 @@ private fun LauncherRoot(
         }
     }
 
-    val homeScale by animateFloatAsState(
-        targetValue = when {
-            workbenchOpen || lockPageOpen -> 0.92f
-            appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && !motion.reduceMotion -> {
-                when (motion.appLaunchAnim) {
-                    AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP, AppLaunchAnimStyle.IOS_ZOOM, AppLaunchAnimStyle.ZOOM -> 1.08f
-                    else -> 0.94f
-                }
+    val homeScaleAnim = remember { Animatable(1f) }
+    val homeAlphaAnim = remember { Animatable(1f) }
+    val targetHomeScale = when {
+        workbenchOpen || lockPageOpen -> 0.92f
+        appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && motion.appLaunchAnim != AppLaunchAnimStyle.ICON_ZOOM && !motion.reduceMotion -> {
+            when (motion.appLaunchAnim) {
+                AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP, AppLaunchAnimStyle.IOS_ZOOM, AppLaunchAnimStyle.ZOOM -> 1.08f
+                else -> 0.94f
             }
-            else -> 1f
-        },
-        animationSpec = motion.spatialSpring(),
-        label = "home_scale_back"
-    )
-    val homeAlpha by animateFloatAsState(
-        targetValue = when {
-            workbenchOpen || lockPageOpen -> 0.65f
-            appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && !motion.reduceMotion -> 0.84f
-            else -> 1f
-        },
-        animationSpec = tween(durationMillis = if (motion.reduceMotion) 0 else 220),
-        label = "home_fade_back"
-    )
+        }
+        else -> 1f
+    }
+    val targetHomeAlpha = when {
+        workbenchOpen || lockPageOpen -> 0.65f
+        appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && motion.appLaunchAnim != AppLaunchAnimStyle.ICON_ZOOM && !motion.reduceMotion -> 0.84f
+        else -> 1f
+    }
+    LaunchedEffect(targetHomeScale, targetHomeAlpha, motion.reduceMotion) {
+        launch { homeScaleAnim.animateTo(targetHomeScale, motion.spatialSpring()) }
+        launch { homeAlphaAnim.animateTo(targetHomeAlpha, tween(durationMillis = if (motion.reduceMotion) 0 else 220)) }
+    }
     val returnScale = remember { Animatable(1f) }
     val returnAlpha = remember { Animatable(1f) }
     val returnOffsetY = remember { Animatable(0f) }
@@ -750,6 +774,12 @@ private fun LauncherRoot(
         val tr = appLaunchTransition
         if (tr != null && !tr.isOpening && !motion.reduceMotion) {
             when (motion.appCloseAnim) {
+                AppCloseAnimStyle.ICON_ZOOM -> {
+                    // Driven directly by homeMotionDriver synchronized with AppLaunchAnimatorOverlay
+                    returnScale.snapTo(1f)
+                    returnAlpha.snapTo(1f)
+                    returnOffsetY.snapTo(0f)
+                }
                 AppCloseAnimStyle.ZOOM_IN -> {
                     returnScale.snapTo(1.08f)
                     returnAlpha.snapTo(0.80f)
@@ -782,9 +812,19 @@ private fun LauncherRoot(
             returnOffsetY.snapTo(0f)
         }
     }
+    LaunchedEffect(launchAnimSession == null) {
+        if (launchAnimSession == null) homeMotionDriver.reset()
+    }
     val homePivot = appLaunchTransition?.let { TransformOrigin(it.anchorX, it.anchorY) } ?: TransformOrigin.Center
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                vm.boundsTracker.viewportWidth = size.width.toFloat()
+                vm.boundsTracker.viewportHeight = size.height.toFloat()
+            }
+    ) {
         if (settings.onboardingDone && (mode == HomeMode.SMART || mode == HomeMode.WAVE)) {
             LauncherWallpaperLayer(settings = settings, currentPage = 0)
         }
@@ -797,17 +837,22 @@ private fun LauncherRoot(
         }
 
         if (settings.onboardingDone) {
-            CompositionLocalProvider(LocalOmniPulsingAppKey provides pulsingAppKey) {
+            CompositionLocalProvider(
+                LocalOmniPulsingAppKey provides pulsingAppKey,
+                LocalOmniHiddenAppKey provides hiddenAppKey,
+                LocalIconBoundsTracker provides vm.boundsTracker
+            ) {
             // the four styles keep separate state, so each one is its own subtree
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        transformOrigin = homePivot
-                        val totalScale = homeScale * returnScale.value
+                        val activeCard = launchAnimSession != null
+                        transformOrigin = if (activeCard) TransformOrigin.Center else homePivot
+                        val totalScale = homeScaleAnim.value * returnScale.value * (if (activeCard) homeMotionDriver.scale else 1f)
                         scaleX = totalScale
                         scaleY = totalScale
-                        alpha = (homeAlpha * returnAlpha.value).coerceIn(0f, 1f)
+                        alpha = (homeAlphaAnim.value * returnAlpha.value * (if (activeCard) homeMotionDriver.alpha else 1f)).coerceIn(0f, 1f)
                         translationY = returnOffsetY.value
                     }
             ) {
@@ -1032,6 +1077,15 @@ private fun LauncherRoot(
                 )
             }
             }
+            AppLaunchAnimatorOverlay(
+                session = launchAnimSession,
+                tracker = vm.boundsTracker,
+                onTriggerLaunch = { launchAnimSession?.let { vm.triggerPendingIconZoomLaunch(it.token) } },
+                onHiddenKeyChange = { vm.setHiddenAppKey(it) },
+                onHomeProgress = { p -> homeMotionDriver.applyCardProgress(p) },
+                onCloseLanded = { key -> vm.triggerIconReturnPulse(key) },
+                onFinished = { launchAnimSession?.let { vm.finishLaunchAnimSession(it.token) } }
+            )
         } else {
             OnboardingScreen(vm, settings)
         }
