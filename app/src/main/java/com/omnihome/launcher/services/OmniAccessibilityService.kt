@@ -102,7 +102,5 @@ class OmniAccessibilityService : AccessibilityService() {
         fun performBack(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_BACK) == true
 
         fun toggleSplitScreen(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN) == true
-
-        fun openRecents(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_RECENTS) == true
     }
 }
