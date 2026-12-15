@@ -88,21 +88,7 @@ fun AppIconImage(
     val isLight = LocalOmniIsLight.current
     val bmp = app?.icon
     val mono = app?.monochromeIcon
-    val isHiddenForAnim = app != null && LocalOmniHiddenAppKey.current == app.key
-    val pulseScale by animateFloatAsState(
-        targetValue = if (app != null && LocalOmniPulsingAppKey.current == app.key) 1.06f else 1f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 560f),
-        label = "icon_return_pulse"
-    )
-    val pulsedModifier = if (pulseScale != 1f || isHiddenForAnim) {
-        modifier.graphicsLayer {
-            scaleX = pulseScale
-            scaleY = pulseScale
-            alpha = if (isHiddenForAnim) 0f else 1f
-        }
-    } else {
-        modifier
-    }
+    val pulsedModifier = modifier.launchIconEffects(app?.key)
 
     if (bmp == null) {
         Box(

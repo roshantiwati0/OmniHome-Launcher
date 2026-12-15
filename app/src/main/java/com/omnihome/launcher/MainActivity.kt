@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -703,8 +704,12 @@ private fun LauncherRoot(
     val lockPageOpen by vm.isLockPageOpen.collectAsState()
     val appLaunchTransition by vm.appLaunchTransition.collectAsState()
     val launchAnimSession by vm.launchAnimSession.collectAsState()
-    val hiddenAppKey by vm.hiddenAppKey.collectAsState()
-    val pulsingAppKey by vm.pulsingAppKey.collectAsState()
+    // Kept out of composition on purpose: only the one icon involved redraws (see LaunchIconKeys).
+    val launchIconKeys = remember { com.omnihome.launcher.ui.components.LaunchIconKeys() }
+    LaunchedEffect(Unit) {
+        launch { vm.hiddenAppKey.collect { launchIconKeys.hidden = it } }
+        launch { vm.pulsingAppKey.collect { launchIconKeys.pulsing = it } }
+    }
     val lockedApp by vm.lockedAppPending.collectAsState()
     val vaultPrompt by vm.vaultPrompt.collectAsState()
     val vaultOpen by vm.hiddenVaultOpen.collectAsState()
@@ -733,9 +738,13 @@ private fun LauncherRoot(
     LaunchedEffect(settings.ultraImmersiveMode) { onImmersive(settings.ultraImmersiveMode) }
     LaunchedEffect(settings.allowLandscape) { onAllowLandscape(settings.allowLandscape) }
 
-    val blurWanted = (drawerOpen && mode == HomeMode.GRID) || searchOpen || controlCenterOpen ||
+    val drawerBlurOn = drawerOpen && mode == HomeMode.GRID && settings.novaConfig.drawerBlur
+    val homeBlurPx = with(LocalDensity.current) { settings.novaConfig.drawerBlurRadius.coerceIn(4, 60).dp.toPx() }
+    val blurWanted = drawerBlurOn || searchOpen || controlCenterOpen ||
         homeMenuOpen || stylePickerOpen || activeStyleHint != null || openFolderId != null || edgePanelOpen || workbenchOpen
-    LaunchedEffect(blurWanted, settings.blurIntensity) { onBlur(blurWanted, settings.blurIntensity) }
+    LaunchedEffect(blurWanted, settings.blurIntensity, drawerBlurOn, settings.novaConfig.drawerBlurRadius) {
+        onBlur(blurWanted, if (drawerBlurOn) settings.novaConfig.drawerBlurRadius.toFloat() else settings.blurIntensity)
+    }
 
     // with Control Center switched off, the same gesture opens the phone's own quick settings
     LaunchedEffect(controlCenterOpen, settings.controlCenterEnabled) {
@@ -838,8 +847,7 @@ private fun LauncherRoot(
 
         if (settings.onboardingDone) {
             CompositionLocalProvider(
-                LocalOmniPulsingAppKey provides pulsingAppKey,
-                LocalOmniHiddenAppKey provides hiddenAppKey,
+                com.omnihome.launcher.ui.components.LocalLaunchIconKeys provides launchIconKeys,
                 LocalIconBoundsTracker provides vm.boundsTracker
             ) {
             // the four styles keep separate state, so each one is its own subtree
@@ -854,6 +862,10 @@ private fun LauncherRoot(
                         scaleY = totalScale
                         alpha = (homeAlphaAnim.value * returnAlpha.value * (if (activeCard) homeMotionDriver.alpha else 1f)).coerceIn(0f, 1f)
                         translationY = returnOffsetY.value
+                        // the home itself is blurred behind the Nova drawer (works even where the phone has no window blur)
+                        renderEffect = if (drawerBlurOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            androidx.compose.ui.graphics.BlurEffect(homeBlurPx, homeBlurPx, androidx.compose.ui.graphics.TileMode.Decal)
+                        } else null
                     }
             ) {
                 if (settings.oneHandMode) {

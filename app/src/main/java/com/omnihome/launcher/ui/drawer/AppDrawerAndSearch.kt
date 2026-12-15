@@ -525,12 +525,15 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
 
     val bgBase = if (nova.drawerBgColor == 0L) palette.background else Color(nova.drawerBgColor)
     val bg = bgBase.copy(alpha = nova.drawerBgAlpha.coerceIn(0.3f, 1f))
-    val panel = if (nova.drawerCard) {
+    val sideGap = nova.drawerSideMarginDp.coerceIn(0, 48).dp
+    val topGap = nova.drawerTopGapDp.coerceIn(0, 320).dp
+    val panel = if (nova.drawerCard || sideGap > 0.dp || topGap > 0.dp) {
+        val corner = if (nova.drawerCard || topGap > 0.dp) 28.dp else 0.dp
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(start = 8.dp, end = 8.dp, top = 26.dp)
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .padding(start = sideGap, end = sideGap, top = if (nova.drawerCard && topGap == 0.dp) 26.dp else topGap)
+            .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
             .background(bg)
     } else {
         Modifier

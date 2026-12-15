@@ -191,6 +191,13 @@ data class NovaConfig(
     val drawerCard: Boolean = false,
     val drawerAutoKeyboard: Boolean = false,
     val drawerBgAlpha: Float = 0.88f,
+    /** Gap on the left and right of the drawer panel, in dp (0 = full width). */
+    val drawerSideMarginDp: Int = 0,
+    /** Gap above the drawer panel, in dp (0 = full height). */
+    val drawerTopGapDp: Int = 0,
+    /** Blur the home screen (and the wallpaper where the phone allows it) behind the drawer. */
+    val drawerBlur: Boolean = true,
+    val drawerBlurRadius: Int = 28,
     val drawerFolders: List<HomeFolder> = emptyList(),
     /** 0 means the night mode colour. */
     val drawerBgColor: Long = 0L,

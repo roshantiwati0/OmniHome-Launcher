@@ -9,6 +9,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -145,6 +148,39 @@ object OmniMotion {
 val LocalOmniMotion = staticCompositionLocalOf { MotionConfig() }
 val LocalOmniPulsingAppKey = staticCompositionLocalOf<String?> { null }
 val LocalOmniHiddenAppKey = staticCompositionLocalOf<String?> { null }
+
+/**
+ * Which icon is hidden under the open/close card and which one pulses after landing.
+ * One holder object is provided once; icons read it inside draw/derived state, so a change
+ * redraws only the one icon involved instead of recomposing the whole home screen.
+ */
+@androidx.compose.runtime.Stable
+class LaunchIconKeys {
+    var hidden by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var pulsing by androidx.compose.runtime.mutableStateOf<String?>(null)
+}
+
+val LocalLaunchIconKeys = staticCompositionLocalOf { LaunchIconKeys() }
+
+/** Hides the icon under the launch card and plays the small landing pulse, without recomposing other icons. */
+@Composable
+fun Modifier.launchIconEffects(appKey: String?): Modifier {
+    val keys = LocalLaunchIconKeys.current
+    val isPulsing by androidx.compose.runtime.remember(appKey, keys) {
+        androidx.compose.runtime.derivedStateOf { appKey != null && keys.pulsing == appKey }
+    }
+    val pulse = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isPulsing) 1.06f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.56f, stiffness = 560f),
+        label = "icon_return_pulse"
+    )
+    return this.graphicsLayer {
+        val s = pulse.value
+        scaleX = s
+        scaleY = s
+        alpha = if (appKey != null && keys.hidden == appKey) 0f else 1f
+    }
+}
 
 fun performOmniHaptic(
     haptics: HapticFeedback,

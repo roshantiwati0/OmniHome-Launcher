@@ -1,5 +1,6 @@
 package com.omnihome.launcher.ui.home.wave
 
+import com.omnihome.launcher.ui.components.launchIconEffects
 import android.app.AlarmManager
 import android.content.Context
 import android.text.format.DateFormat
@@ -165,21 +166,7 @@ fun WaveIcon(
     modifier: Modifier = Modifier,
     iconLook: WaveIconLook = WaveIconLook.ORIGINAL
 ) {
-    val isHiddenForAnim = LocalOmniHiddenAppKey.current == app.key
-    val pulseScale by animateFloatAsState(
-        targetValue = if (LocalOmniPulsingAppKey.current == app.key) 1.06f else 1f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 560f),
-        label = "wave_icon_pulse"
-    )
-    val pulsedModifier = if (pulseScale != 1f || isHiddenForAnim) {
-        modifier.graphicsLayer {
-            scaleX = pulseScale
-            scaleY = pulseScale
-            alpha = if (isHiddenForAnim) 0f else 1f
-        }
-    } else {
-        modifier
-    }
+    val pulsedModifier = modifier.launchIconEffects(app.key)
     if (iconLook == WaveIconLook.THEMED) {
         val scheme = MaterialTheme.colorScheme
         val isLight = LocalOmniIsLight.current

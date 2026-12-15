@@ -173,7 +173,8 @@ class HomeMotionDriver {
     fun applyCardProgress(progress: Float) {
         val p = progress.coerceIn(0f, 1f)
         scale = 1f - 0.06f * p // 1.0 -> 0.94 on open, 0.94 -> 1.0 on close
-        alpha = 1f - 0.35f * p // subtle fade as card covers/uncovers home
+        // keep the home fully opaque: fading the whole screen forces an extra full-screen layer every frame
+        alpha = 1f
         offsetY = 0f
         pivotX = 0.5f
         pivotY = 0.5f
@@ -356,8 +357,11 @@ fun AppLaunchAnimatorOverlay(
                 val bottom = lerpF(smallRect.bottom, fullH, p)
                 val corner = lerpF(startCorner, screenCornerPx, p)
 
+                // cheap dim of the home behind the card (instead of fading the whole home layer)
+                drawRect(color = Color.Black, alpha = 0.28f * p)
+
                 val cardAlpha = when {
-                    session.isOpening -> (p * 5f).coerceIn(0.65f, 1f)
+                    session.isOpening -> 1f // solid card, like the reference
                     hasVisibleTarget -> if (p < 0.08f) (p / 0.08f).coerceIn(0f, 1f) else 1f
                     else -> (p * 1.25f).coerceIn(0f, 1f)
                 }

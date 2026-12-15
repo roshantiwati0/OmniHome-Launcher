@@ -340,6 +340,26 @@ private fun NovaDrawerPage(vm: MainViewModel, settings: LauncherSettings) {
         SwitchRow("Card with rounded top", nova.drawerCard, "Off fills the whole screen") { on ->
             vm.novaUpdate { it.copy(drawerCard = on) }
         }
+        var side by remember(nova.drawerSideMarginDp) { mutableFloatStateOf(nova.drawerSideMarginDp.toFloat()) }
+        SliderRow(
+            "Width", if (side < 1f) "Full width" else "${side.toInt()} dp gap each side", side, 0f..48f,
+            onFinished = { vm.novaUpdate { it.copy(drawerSideMarginDp = side.toInt()) } }
+        ) { side = it }
+        var top by remember(nova.drawerTopGapDp) { mutableFloatStateOf(nova.drawerTopGapDp.toFloat()) }
+        SliderRow(
+            "Height", if (top < 1f) "Full height" else "${top.toInt()} dp gap on top", top, 0f..320f,
+            onFinished = { vm.novaUpdate { it.copy(drawerTopGapDp = top.toInt()) } }
+        ) { top = it }
+        SwitchRow("Blur the background", nova.drawerBlur, "Blurs the home screen behind the drawer") { on ->
+            vm.novaUpdate { it.copy(drawerBlur = on) }
+        }
+        if (nova.drawerBlur) {
+            var blur by remember(nova.drawerBlurRadius) { mutableFloatStateOf(nova.drawerBlurRadius.toFloat()) }
+            SliderRow(
+                "Blur strength", "${blur.toInt()}", blur, 4f..60f,
+                onFinished = { vm.novaUpdate { it.copy(drawerBlurRadius = blur.toInt()) } }
+            ) { blur = it }
+        }
         var alpha by remember(nova.drawerBgAlpha) { mutableFloatStateOf(nova.drawerBgAlpha) }
         SliderRow(
             "Background strength", "${(alpha * 100).toInt()}%", alpha, 0.3f..1f,
