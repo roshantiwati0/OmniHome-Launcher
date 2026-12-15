@@ -176,6 +176,14 @@ object WorkbenchLauncher {
         delay(400L)
         val toggled = OmniAccessibilityService.toggleSplitScreen()
         Log.i(TAG, "toggleSplitScreen() -> $toggled")
+        if (!toggled) {
+            // Some phones (vivo, for one) refuse the split-screen request from other apps.
+            // Do not open B full screen and pretend; show Recents so the phone's own split can be used.
+            OmniAccessibilityService.openRecents()
+            return WorkbenchLaunchResult.Failed(
+                "This phone blocks split screen from other apps. In Recents: menu on ${appA.displayName} > Split screen, then pick ${appB.displayName}."
+            )
+        }
         delay(600L)
 
         val errB = runCatching { context.startActivity(intentB) }.exceptionOrNull()

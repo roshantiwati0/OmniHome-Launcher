@@ -79,6 +79,15 @@ class WorkbenchOverlay(
     private var headerTitleView: TextView? = null
     private var splitButtonView: TextView? = null
     private var isExpanded = false
+    private var hideOnThisApp = false
+    private var hideForFullscreen = false
+
+    /** The handle stays out of the way on our own home screen, in full-screen apps (video, games) and in landscape. */
+    private fun applyHandleVisibility() {
+        val landscape = service.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val hidden = hideOnThisApp || hideForFullscreen || landscape
+        handleView?.visibility = if (hidden && !isExpanded) View.GONE else View.VISIBLE
+    }
 
     fun updateConfig(newConfig: WorkbenchStripConfig) {
         val prev = config
@@ -111,6 +120,8 @@ class WorkbenchOverlay(
         if (pkg == "com.android.systemui" || pkg == "com.android.permissioncontroller") return
         if (currentForegroundPkg == pkg) return
         currentForegroundPkg = pkg
+        hideOnThisApp = pkg == service.packageName
+        applyHandleVisibility()
         if (isExpanded) {
             refreshStripCards()
         }
@@ -159,6 +170,12 @@ class WorkbenchOverlay(
             if (isLeft) leftMargin = dp(2) else rightMargin = dp(2)
         }
         container.addView(pill, pillLp)
+        container.setOnApplyWindowInsetsListener { _, insets ->
+            hideForFullscreen = android.os.Build.VERSION.SDK_INT >= 30 &&
+                !insets.isVisible(android.view.WindowInsets.Type.statusBars())
+            applyHandleVisibility()
+            insets
+        }
 
         var downRawX = 0f
         var downRawY = 0f
@@ -220,6 +237,7 @@ class WorkbenchOverlay(
         handleView = container
         runCatching { wm.addView(container, params) }
             .onFailure { Log.w(TAG, "Failed attaching Workbench handle", it) }
+        applyHandleVisibility()
     }
 
     private fun detachHandle() {

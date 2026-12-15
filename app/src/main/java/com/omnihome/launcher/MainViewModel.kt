@@ -143,6 +143,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isStylePickerOpen = MutableStateFlow(false)
     val isStylePickerOpen: StateFlow<Boolean> = _isStylePickerOpen.asStateFlow()
 
+    private val _offerNewLook = MutableStateFlow(false)
+    /** True once after an update that brought a new recommended look, until the owner answers. */
+    val offerNewLook: StateFlow<Boolean> = _offerNewLook.asStateFlow()
+
+    fun answerNewLook(use: Boolean) {
+        _offerNewLook.value = false
+        updateSettings { s ->
+            var n = s.copy(settingsVersion = NEW_LOOK_VERSION)
+            if (use) {
+                n = n.copy(
+                    showAppLabels = true,
+                    look = n.look.copy(iconLook = IconLookStyle.ORIGINAL),
+                    motion = n.motion.copy(appLaunchAnim = AppLaunchAnimStyle.ICON_ZOOM, appCloseAnim = AppCloseAnimStyle.ICON_ZOOM)
+                )
+            }
+            n
+        }
+        if (use) {
+            val ios = settings.value.ios
+            if (ios.columns != 4) setGridSize(HomeMode.IOS, 4, ios.rows)
+            if (ios.dockColumns != 4 && ios.dockItems.size <= 4) setDockColumns(HomeMode.IOS, 4)
+        }
+    }
+
     private val _activeStyleHint = MutableStateFlow<HomeMode?>(null)
     val activeStyleHint: StateFlow<HomeMode?> = _activeStyleHint.asStateFlow()
 
@@ -278,6 +302,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         runCatching { appWidgetHost.startListening() }
+        viewModelScope.launch {
+            val s = loadedSettings.filterNotNull().first()
+            if (s.settingsVersion < NEW_LOOK_VERSION) {
+                if (s.onboardingDone) _offerNewLook.value = true
+                else updateSettings { it.copy(settingsVersion = NEW_LOOK_VERSION) }
+            }
+        }
         viewModelScope.launch {
             telemetryProvider.telemetry
                 .distinctUntilChangedBy { "${it.hours}:${it.minutes}:${it.earphonesConnected}" }
@@ -1883,3 +1914,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { appWidgetHost.stopListening() }
     }
 }
+
+/** Bump when an update brings a new recommended look worth offering once. */
+private const val NEW_LOOK_VERSION = 9

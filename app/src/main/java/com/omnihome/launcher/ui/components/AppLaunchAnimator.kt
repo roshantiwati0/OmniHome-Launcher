@@ -294,7 +294,7 @@ fun AppLaunchAnimatorOverlay(
             }
             anim.animateTo(1f, spec) {
                 onHomeProgress(value)
-                if (!launchFired && value >= 0.75f) {
+                if (!launchFired && value >= 0.3f) {
                     launchFired = true
                     onTriggerLaunch()
                 }

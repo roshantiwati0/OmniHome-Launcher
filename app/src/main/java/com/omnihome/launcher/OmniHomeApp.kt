@@ -15,6 +15,7 @@ class OmniHomeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.omnihome.launcher.data.CrashLog.install(this)
         preferencesRepository = LauncherPreferencesRepository(this)
         appCatalogRepository = AppCatalogRepository(this)
         telemetryProvider = SystemTelemetryProvider(this)

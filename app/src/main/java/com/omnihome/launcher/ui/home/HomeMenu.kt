@@ -64,9 +64,11 @@ private fun RowScope.MenuTile(icon: ImageVector, label: String, onClick: () -> U
         Text(
             label,
             color = tokens.textPrimary,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp)
         )

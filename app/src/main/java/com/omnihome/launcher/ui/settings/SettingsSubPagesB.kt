@@ -333,6 +333,21 @@ fun BackupUpdatesAboutSettingsPage(
             vm.updateSettings { it.copy(shownStyleHints = emptyList()) }
             vm.showToast("Quick-tip cards will appear again on style change")
         }
+        var crashText by remember { mutableStateOf(com.omnihome.launcher.data.CrashLog.read(context)) }
+        val lastCrash = crashText
+        if (lastCrash == null) {
+            ClickRow("Last crash", "No crash recorded. If OmniHome ever closes by itself, the reason shows here.") {}
+        } else {
+            ClickRow("Last crash", lastCrash.lineSequence().drop(4).firstOrNull()?.take(120) ?: "Tap to copy", value = "Copy") {
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("OmniHome crash", lastCrash))
+                vm.showToast("Crash details copied. Paste them to the developer.")
+            }
+            ClickRow("Clear crash record", "Remove the saved crash details") {
+                com.omnihome.launcher.data.CrashLog.clear(context)
+                crashText = null
+            }
+        }
     }
 }
 

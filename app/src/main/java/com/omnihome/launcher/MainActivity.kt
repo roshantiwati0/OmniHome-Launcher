@@ -1023,6 +1023,26 @@ private fun LauncherRoot(
                     onDismiss = { vm.setStylePickerOpen(false) }
                 )
             }
+            val offerNewLook by vm.offerNewLook.collectAsState()
+            if (offerNewLook) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vm.answerNewLook(false) },
+                    title = { Text("Try the new look?") },
+                    text = {
+                        Text(
+                            "Full-colour icons with their names, a 4-column iPhone grid, and apps that grow out of " +
+                                "their icon when they open. Your apps, folders and widgets stay where they are. " +
+                                "You can change any of this later in Settings."
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = { vm.answerNewLook(true) }) { Text("Use new look") }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { vm.answerNewLook(false) }) { Text("Keep mine") }
+                    }
+                )
+            }
             val hintMode = activeStyleHint
             if (hintMode != null) {
                 StyleHintCardOverlay(

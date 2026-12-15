@@ -8,8 +8,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class HomeMode(val title: String, val subtitle: String) {
     GRID("Nova", "Desktop grid, dock, app drawer, folders, drag & drop, gestures"),
-    SMART("Smart Launcher", "Clean home, app page sorted by category, smart search"),
-    WAVE("Niagara", "One-hand favourites list, A-Z wave, inline notifications"),
+    SMART("Smart", "Clean home, app page sorted by category, smart search"),
+    WAVE("Wave", "One-hand favourites list, A-Z wave, inline notifications"),
     IOS("iOS", "iPhone pages, App Library, Spotlight, jiggle mode, Control Center")
 }
 
@@ -669,7 +669,9 @@ data class LauncherSettings(
     val searchEngine: WebSearchEngine = WebSearchEngine.GOOGLE,
     val todoLists: Map<String, List<TodoItem>> = emptyMap(),
     val hideNotificationPreviews: Boolean = false,
-    val shownStyleHints: List<String> = emptyList()
+    val shownStyleHints: List<String> = emptyList(),
+    /** Raised when an update offers new defaults, so the owner can be asked once. */
+    val settingsVersion: Int = 0
 )
 
 fun defaultWidgyTemplates(): List<WidgyWidgetConfig> = listOf(

@@ -162,7 +162,9 @@ class DesktopGeometry(
     val dockW: Float,
     val dockH: Float,
     val dockCols: Int,
-    val dropBarBottom: Float
+    val dropBarBottom: Float,
+    /** iOS look: dock items packed side by side and centred (item id -> position), used outside edit mode. */
+    val dockPacked: Map<String, Int> = emptyMap()
 ) {
     val cellW: Float get() = pageW / cols
     val cellH: Float get() = pageH / rows
@@ -178,7 +180,13 @@ class DesktopGeometry(
     fun slotRect(slot: Int) = Rect(dockLeft + slot * slotW, dockTop, dockLeft + (slot + 1) * slotW, dockTop + dockH)
 
     fun rectOf(item: GridItem): Rect =
-        if (item.page == DOCK_PAGE) slotRect(item.col.toInt() % dockCols.coerceAtLeast(1))
+        if (item.page == DOCK_PAGE) {
+            val packed = dockPacked[item.id]
+            if (packed != null) {
+                val shift = (dockCols - dockPacked.size).coerceAtLeast(0) * slotW * 0.5f
+                Rect(dockLeft + shift + packed * slotW, dockTop, dockLeft + shift + (packed + 1) * slotW, dockTop + dockH)
+            } else slotRect(item.col.toInt() % dockCols.coerceAtLeast(1))
+        }
         else cellRect(item.col, item.row, item.spanX, item.spanY)
 
     fun inDock(p: Offset) = dockH > 0f && p.y >= dockTop && p.y <= dockTop + dockH
@@ -246,6 +254,12 @@ private fun runSharedGesture(vm: MainViewModel, gestures: GestureConfig, id: Str
 private fun hitTest(layout: DesktopLayout, g: DesktopGeometry, page: Int, pos: Offset, dockPage: Int = 0): GridItem? {
     if (g.inDock(pos)) {
         if (pos.x < g.dockLeft || pos.x > g.dockLeft + g.dockW) return null
+        if (g.dockPacked.isNotEmpty()) {
+            val shift = (g.dockCols - g.dockPacked.size).coerceAtLeast(0) * g.slotW * 0.5f
+            val idx = ((pos.x - g.dockLeft - shift) / g.slotW).let { if (it < 0f) -1 else it.toInt() }
+            val id = g.dockPacked.entries.firstOrNull { it.value == idx }?.key ?: return null
+            return layout.items.firstOrNull { it.id == id }
+        }
         val slot = ((pos.x - g.dockLeft) / g.slotW).toInt() + dockPage * g.dockCols
         return layout.items.firstOrNull { it.page == DOCK_PAGE && it.col.toInt() == slot }
     }
@@ -816,7 +830,14 @@ fun DesktopHost(
                 dockW = dockDropW.toPx(),
                 dockH = dockContentH.toPx(),
                 dockCols = layout.dockColumns,
-                dropBarBottom = (statusTop + 66.dp).toPx()
+                dropBarBottom = (statusTop + 66.dp).toPx(),
+                dockPacked = if (mode == HomeMode.IOS && !ui.editMode) {
+                    layout.items.filter { it.page == DOCK_PAGE }
+                        .sortedBy { it.col }
+                        .take(layout.dockColumns.coerceAtLeast(1))
+                        .mapIndexed { i, it -> it.id to i }
+                        .toMap()
+                } else emptyMap()
             )
         }
         val geoState = rememberUpdatedState(geo)
@@ -1067,7 +1088,9 @@ fun DesktopHost(
                                     vm = vm,
                                     ui = ui,
                                     nova = nova,
-                                    colShift = dockShift,
+                                    colShift = geo.dockPacked[item.id]?.let { packed ->
+                                        item.col - packed - (layout.dockColumns - geo.dockPacked.size).coerceAtLeast(0) * 0.5f
+                                    } ?: dockShift,
                                     iosStyle = iosStyle,
                                     widgetSidePad = widgetSidePad
                                 )
