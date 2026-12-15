@@ -509,18 +509,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pendingReturnTransition = legacyState
 
         fun completeLaunchRecord() {
+            // Saving usage changes the settings and redraws the launcher, so it waits until the
+            // launcher is back and the close animation is over (see flushPendingUsage).
+            pendingUsage += entry.key to System.currentTimeMillis()
             viewModelScope.launch {
                 delay(350)
                 closeTransientOverlays()
-                prefsRepo.updateSettings { s ->
-                    val cur = s.appOverrides[entry.key] ?: AppOverride(entry.key)
-                    s.copy(
-                        appOverrides = s.appOverrides + (entry.key to cur.copy(
-                            usageScore = cur.usageScore + 1,
-                            lastUsed = System.currentTimeMillis()
-                        ))
-                    )
-                }
             }
         }
 
@@ -1796,6 +1790,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (st is UpdateState.UpToDate || (st is UpdateState.Failed && st.info == null)) _updateState.value = UpdateState.Idle
     }
 
+    private val pendingUsage = mutableListOf<Pair<String, Long>>()
+    private var usageFlushJob: Job? = null
+
+    private fun flushPendingUsage() {
+        if (pendingUsage.isEmpty()) return
+        usageFlushJob?.cancel()
+        usageFlushJob = viewModelScope.launch {
+            delay(1500)
+            val batch = pendingUsage.toList()
+            pendingUsage.clear()
+            if (batch.isEmpty()) return@launch
+            prefsRepo.updateSettings { s ->
+                var overrides = s.appOverrides
+                batch.forEach { (key, time) ->
+                    val cur = overrides[key] ?: AppOverride(key)
+                    overrides = overrides + (key to cur.copy(usageScore = cur.usageScore + 1, lastUsed = time))
+                }
+                s.copy(appOverrides = overrides)
+            }
+        }
+    }
+
     fun onActivityPaused() {
         if (pendingReturnTransition != null || lastLaunchedKey != null) {
             activityPausedForLaunch = true
@@ -1873,6 +1889,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onActivityResumed() {
         _resumeTick.value += 1
         triggerReturnCloseIfDue()
+        flushPendingUsage()
         val s = settings.value
         if (settingsLoaded.value && s.onboardingDone) {
             val state = _updateState.value
