@@ -172,7 +172,8 @@ class HomeMotionDriver {
 
     fun applyCardProgress(progress: Float) {
         val p = progress.coerceIn(0f, 1f)
-        scale = 1f - 0.06f * p // 1.0 -> 0.94 on open, 0.94 -> 1.0 on close
+        // the home stays still: scaling it redraws every glass panel each frame; the card + dim carry the motion
+        scale = 1f
         // keep the home fully opaque: fading the whole screen forces an extra full-screen layer every frame
         alpha = 1f
         offsetY = 0f

@@ -814,7 +814,12 @@ fun AppDrawerOverlay(vm: MainViewModel, settings: LauncherSettings, apps: List<A
                         DrawerStyle.VERTICAL -> LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             state = gridState,
-                            contentPadding = PaddingValues(start = 8.dp, end = 26.dp, top = 8.dp, bottom = 90.dp),
+                            // same gap on both sides; it is wider only when the A-Z rail sits on the right
+                            contentPadding = PaddingValues(
+                                start = if (letters.isNotEmpty()) 26.dp else 12.dp,
+                                end = if (letters.isNotEmpty()) 26.dp else 12.dp,
+                                top = 8.dp, bottom = 90.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {

@@ -43,8 +43,14 @@ class OmniAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString()
-            workbenchOverlay?.onForegroundPackageChanged(pkg)
+            val pkg = event.packageName?.toString() ?: return
+            val cls = event.className?.toString()
+            // Only a real full-screen activity counts as "the app in front"; popups, keyboards,
+            // toasts and the phone's own transition windows would otherwise confuse the handle.
+            val isActivity = cls != null && runCatching {
+                packageManager.getActivityInfo(android.content.ComponentName(pkg, cls), 0)
+            }.isSuccess
+            if (isActivity) workbenchOverlay?.onForegroundPackageChanged(pkg)
         }
     }
 
