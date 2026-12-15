@@ -85,8 +85,17 @@ class WorkbenchOverlay(
     /** The handle stays out of the way on our own home screen, in full-screen apps (video, games) and in landscape. */
     private fun applyHandleVisibility() {
         val landscape = service.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val hidden = hideOnThisApp || hideForFullscreen || landscape
-        handleView?.visibility = if (hidden && !isExpanded) View.GONE else View.VISIBLE
+        val hidden = (hideOnThisApp || hideForFullscreen || landscape) && !isExpanded
+        val v = handleView ?: return
+        val lp = handleParams ?: return
+        // Keep the window attached (so it still hears about full-screen changes); just make it see-through and untouchable.
+        v.alpha = if (hidden) 0f else 1f
+        val newFlags = if (hidden) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        if (newFlags != lp.flags) {
+            lp.flags = newFlags
+            runCatching { wm.updateViewLayout(v, lp) }
+        }
     }
 
     fun updateConfig(newConfig: WorkbenchStripConfig) {
@@ -121,7 +130,10 @@ class WorkbenchOverlay(
         if (currentForegroundPkg == pkg) return
         currentForegroundPkg = pkg
         hideOnThisApp = pkg == service.packageName
+        // a new app decides afresh whether it is full screen
+        hideForFullscreen = false
         applyHandleVisibility()
+        handleView?.requestApplyInsets()
         if (isExpanded) {
             refreshStripCards()
         }
