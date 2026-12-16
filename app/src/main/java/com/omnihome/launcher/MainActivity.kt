@@ -873,6 +873,12 @@ private fun LauncherRoot(
                         scaleY = totalScale
                         alpha = (homeAlphaAnim.value * returnAlpha.value * (if (activeCard) homeMotionDriver.alpha else 1f)).coerceIn(0f, 1f)
                         translationY = returnOffsetY.value
+                        // while the card moves, keep the home as one cached GPU texture instead of redrawing every widget each frame
+                        compositingStrategy = if (activeCard || returnScale.value != 1f || returnAlpha.value != 1f || returnOffsetY.value != 0f) {
+                            androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                        } else {
+                            androidx.compose.ui.graphics.CompositingStrategy.Auto
+                        }
                         // the home itself is blurred behind the Nova drawer (works even where the phone has no window blur)
                         renderEffect = if (drawerBlurOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             androidx.compose.ui.graphics.BlurEffect(homeBlurPx, homeBlurPx, androidx.compose.ui.graphics.TileMode.Decal)

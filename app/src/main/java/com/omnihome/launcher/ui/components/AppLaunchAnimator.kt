@@ -296,7 +296,8 @@ fun AppLaunchAnimatorOverlay(
             }
             anim.animateTo(1f, spec) {
                 onHomeProgress(value)
-                if (!launchFired && value >= 0.3f) {
+                if (!launchFired) {
+                    // start the app on the very first frame: the start call blocks the UI thread, better before the card is moving fast
                     launchFired = true
                     onTriggerLaunch()
                 }
