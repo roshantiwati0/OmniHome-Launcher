@@ -59,6 +59,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -125,6 +126,8 @@ import com.omnihome.launcher.ui.workbench.WorkbenchScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sqrt
@@ -702,8 +705,10 @@ private fun LauncherRoot(
     val workbenchDraft by vm.workbenchDraft.collectAsState()
     val edgePanelOpen by vm.isEdgePanelOpen.collectAsState()
     val lockPageOpen by vm.isLockPageOpen.collectAsState()
-    val appLaunchTransition by vm.appLaunchTransition.collectAsState()
-    val launchAnimSession by vm.launchAnimSession.collectAsState()
+    // Read only inside effects, draw lambdas and a small child composable, so a tap on an app
+    // does not recompose this whole screen (that cost a ~50 ms first frame).
+    val appLaunchTransitionState = vm.appLaunchTransition.collectAsState()
+    val launchAnimSessionState = vm.launchAnimSession.collectAsState()
     // Kept out of composition on purpose: only the one icon involved redraws (see LaunchIconKeys).
     val launchIconKeys = remember { com.omnihome.launcher.ui.components.LaunchIconKeys() }
     LaunchedEffect(Unit) {
@@ -756,31 +761,36 @@ private fun LauncherRoot(
 
     val homeScaleAnim = remember { Animatable(1f) }
     val homeAlphaAnim = remember { Animatable(1f) }
-    val targetHomeScale = when {
-        workbenchOpen || lockPageOpen -> 0.92f
-        appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && motion.appLaunchAnim != AppLaunchAnimStyle.ICON_ZOOM && !motion.reduceMotion -> {
-            when (motion.appLaunchAnim) {
-                AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP, AppLaunchAnimStyle.IOS_ZOOM, AppLaunchAnimStyle.ZOOM -> 1.08f
-                else -> 0.94f
+    LaunchedEffect(workbenchOpen, lockPageOpen, motion) {
+        snapshotFlow { appLaunchTransitionState.value?.isOpening == true }
+            .collect { opening ->
+                val styled = opening && motion.appLaunchAnim != AppLaunchAnimStyle.NONE &&
+                    motion.appLaunchAnim != AppLaunchAnimStyle.ICON_ZOOM && !motion.reduceMotion
+                val targetHomeScale = when {
+                    workbenchOpen || lockPageOpen -> 0.92f
+                    styled -> when (motion.appLaunchAnim) {
+                        AppLaunchAnimStyle.SPRING_ZOOM, AppLaunchAnimStyle.SCALE_UP, AppLaunchAnimStyle.IOS_ZOOM, AppLaunchAnimStyle.ZOOM -> 1.08f
+                        else -> 0.94f
+                    }
+                    else -> 1f
+                }
+                val targetHomeAlpha = when {
+                    workbenchOpen || lockPageOpen -> 0.65f
+                    styled -> 0.84f
+                    else -> 1f
+                }
+                launch { homeScaleAnim.animateTo(targetHomeScale, motion.spatialSpring()) }
+                launch { homeAlphaAnim.animateTo(targetHomeAlpha, tween(durationMillis = if (motion.reduceMotion) 0 else 220)) }
             }
-        }
-        else -> 1f
-    }
-    val targetHomeAlpha = when {
-        workbenchOpen || lockPageOpen -> 0.65f
-        appLaunchTransition?.isOpening == true && motion.appLaunchAnim != AppLaunchAnimStyle.NONE && motion.appLaunchAnim != AppLaunchAnimStyle.ICON_ZOOM && !motion.reduceMotion -> 0.84f
-        else -> 1f
-    }
-    LaunchedEffect(targetHomeScale, targetHomeAlpha, motion.reduceMotion) {
-        launch { homeScaleAnim.animateTo(targetHomeScale, motion.spatialSpring()) }
-        launch { homeAlphaAnim.animateTo(targetHomeAlpha, tween(durationMillis = if (motion.reduceMotion) 0 else 220)) }
     }
     val returnScale = remember { Animatable(1f) }
     val returnAlpha = remember { Animatable(1f) }
     val returnOffsetY = remember { Animatable(0f) }
 
-    LaunchedEffect(appLaunchTransition?.token, appLaunchTransition?.isOpening) {
-        val tr = appLaunchTransition
+    LaunchedEffect(motion) {
+        snapshotFlow { appLaunchTransitionState.value?.let { it.token to it.isOpening } }
+            .collectLatest { _ -> coroutineScope {
+        val tr = appLaunchTransitionState.value
         if (tr != null && !tr.isOpening && !motion.reduceMotion) {
             when (motion.appCloseAnim) {
                 AppCloseAnimStyle.ICON_ZOOM -> {
@@ -820,11 +830,11 @@ private fun LauncherRoot(
             returnAlpha.snapTo(1f)
             returnOffsetY.snapTo(0f)
         }
+            } }
     }
-    LaunchedEffect(launchAnimSession == null) {
-        if (launchAnimSession == null) homeMotionDriver.reset()
+    LaunchedEffect(Unit) {
+        snapshotFlow { launchAnimSessionState.value == null }.collect { idle -> if (idle) homeMotionDriver.reset() }
     }
-    val homePivot = appLaunchTransition?.let { TransformOrigin(it.anchorX, it.anchorY) } ?: TransformOrigin.Center
 
     Box(
         Modifier
@@ -855,7 +865,8 @@ private fun LauncherRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val activeCard = launchAnimSession != null
+                        val activeCard = launchAnimSessionState.value != null
+                        val homePivot = appLaunchTransitionState.value?.let { TransformOrigin(it.anchorX, it.anchorY) } ?: TransformOrigin.Center
                         transformOrigin = if (activeCard) TransformOrigin.Center else homePivot
                         val totalScale = homeScaleAnim.value * returnScale.value * (if (activeCard) homeMotionDriver.scale else 1f)
                         scaleX = totalScale
@@ -1109,17 +1120,28 @@ private fun LauncherRoot(
                 )
             }
             }
-            AppLaunchAnimatorOverlay(
-                session = launchAnimSession,
-                tracker = vm.boundsTracker,
-                onTriggerLaunch = { launchAnimSession?.let { vm.triggerPendingIconZoomLaunch(it.token) } },
-                onHiddenKeyChange = { vm.setHiddenAppKey(it) },
-                onHomeProgress = { p -> homeMotionDriver.applyCardProgress(p) },
-                onCloseLanded = { key -> vm.triggerIconReturnPulse(key) },
-                onFinished = { launchAnimSession?.let { vm.finishLaunchAnimSession(it.token) } }
-            )
+            LaunchOverlayHost(launchAnimSessionState, vm, homeMotionDriver)
         } else {
             OnboardingScreen(vm, settings)
         }
     }
+}
+
+/** Reads the launch card state on its own, so only this small part recomposes when an app opens or closes. */
+@Composable
+private fun LaunchOverlayHost(
+    state: androidx.compose.runtime.State<com.omnihome.launcher.ui.components.AppLaunchAnimSession?>,
+    vm: MainViewModel,
+    homeMotionDriver: HomeMotionDriver
+) {
+    val session = state.value
+    AppLaunchAnimatorOverlay(
+        session = session,
+        tracker = vm.boundsTracker,
+        onTriggerLaunch = { session?.let { vm.triggerPendingIconZoomLaunch(it.token) } },
+        onHiddenKeyChange = { vm.setHiddenAppKey(it) },
+        onHomeProgress = { p -> homeMotionDriver.applyCardProgress(p) },
+        onCloseLanded = { key -> vm.triggerIconReturnPulse(key) },
+        onFinished = { session?.let { vm.finishLaunchAnimSession(it.token) } }
+    )
 }
